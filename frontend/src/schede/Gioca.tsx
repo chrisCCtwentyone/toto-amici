@@ -235,7 +235,66 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
                 <option key={g} value={g}>{g}</option>
               ))}
             </select>
-          </Card>
+            {/* Campo utente per iCloud Keychain / Google Password Manager: senza, non trovano a chi legare la password.
+                Fuori schermo ma non display:none (i gestori lo ignorerebbero); fuori da tabulazione e lettori di schermo. */}
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value={giocatore}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+              className="sr-only"
+            />
+            <label htmlFor="gioca-password" className="mb-1 mt-4 block font-semibold text-ink">Password</label>
+            <input
+              id="gioca-password"
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              aria-describedby="gioca-password-aiuto"
+              className="min-h-11 w-full rounded-diretta border-2 border-linea bg-superficie-2 px-3 text-ink"
+            />
+            <p id="gioca-password-aiuto" className="mt-1 text-sm text-ink-2">La password te la dà un admin.</p>
+            <input
+              ref={inputFoto}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void leggiDallaFoto(f);
+              }}
+            />
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <Pulsante variante="primario" onClick={scegliFoto} disabled={leggendo || giocatore === "" || password.trim() === ""} className="w-full sm:w-auto">
+                <span aria-hidden="true">📷 </span>Compila dalla foto
+              </Pulsante>
+              {leggendo && <Pulsante onClick={() => annullaFoto.current?.abort()} className="w-full sm:w-auto">Annulla</Pulsante>}
+            </div>
+            <p role="status" className="mt-2 text-sm text-ink-2">
+              {leggendo
+                ? "Sto leggendo la bolletta… può volerci fino a un minuto."
+                : esitoFoto || (giocatore === "" || password.trim() === "" ? "Per compilare dalla foto scegli il tuo nome e scrivi la password." : "Scegli la foto o lo screenshot della bolletta: poi controlli tu.")}
+            </p>
+            <p className="mt-1 text-sm text-ink-2">
+              La foto viene letta da Gemini, l'intelligenza artificiale di Google, e non viene salvata. Prima di sceglierla
+              ritaglia o copri saldo, nome utente e codice della bolletta: servono solo partite, pronostici, quote e vincita.
+            </p>
+            <Pulsante onClick={() => void riprendi()} disabled={riprendendo || giocatore === "" || password.trim() === ""} className="mt-4 w-full sm:w-auto">
+              {riprendendo ? "Controllo…" : "Riprendi la mia schedina"}
+            </Pulsante>
+            <p role="status" className="mt-2 text-sm text-ink-2">{esitoRiprendi}</p>
+            </Card>
 
           {foto && <ControlloFoto anteprima={foto.anteprima} nonLetti={foto.nonLetti} />}
 
@@ -267,67 +326,6 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
                 : vincita === null
                   ? "Non capisco questa cifra: scrivila come 1.674,56 oppure 150."
                   : `Letto: ${formattaEuro(vincita)}`}
-            </p>
-
-            {/* Campo utente per iCloud Keychain / Google Password Manager: senza, non trovano a chi legare la password.
-                Fuori schermo ma non display:none (i gestori lo ignorerebbero); fuori da tabulazione e lettori di schermo. */}
-            <input
-              type="text"
-              name="username"
-              autoComplete="username"
-              value={giocatore}
-              readOnly
-              tabIndex={-1}
-              aria-hidden="true"
-              className="sr-only"
-            />
-            <label htmlFor="gioca-password" className="mb-1 mt-4 block font-semibold text-ink">Password</label>
-            <input
-              id="gioca-password"
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              aria-describedby="gioca-password-aiuto"
-              className="min-h-11 w-full rounded-diretta border-2 border-linea bg-superficie-2 px-3 text-ink"
-            />
-            <p id="gioca-password-aiuto" className="mt-1 text-sm text-ink-2">La password te la dà un admin.</p>
-            <Pulsante onClick={() => void riprendi()} disabled={riprendendo || giocatore === "" || password.trim() === ""} className="mt-3 w-full sm:w-auto">
-              {riprendendo ? "Controllo…" : "Riprendi la mia schedina"}
-            </Pulsante>
-            <p role="status" className="mt-2 text-sm text-ink-2">{esitoRiprendi}</p>
-
-            <input
-              ref={inputFoto}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                e.target.value = "";
-                if (f) void leggiDallaFoto(f);
-              }}
-            />
-            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-              <Pulsante onClick={scegliFoto} disabled={leggendo || giocatore === "" || password.trim() === ""} className="w-full sm:w-auto">
-                <span aria-hidden="true">📷 </span>Compila dalla foto
-              </Pulsante>
-              {leggendo && <Pulsante onClick={() => annullaFoto.current?.abort()} className="w-full sm:w-auto">Annulla</Pulsante>}
-            </div>
-            <p role="status" className="mt-2 text-sm text-ink-2">
-              {leggendo
-                ? "Sto leggendo la bolletta… può volerci fino a un minuto."
-                : esitoFoto || (giocatore === "" || password.trim() === "" ? "Per compilare dalla foto scegli il tuo nome e scrivi la password." : "Scegli la foto o lo screenshot della bolletta: poi controlli tu.")}
-            </p>
-            <p className="mt-1 text-sm text-ink-2">
-              La foto viene letta da Gemini, l'intelligenza artificiale di Google, e non viene salvata. Prima di sceglierla
-              ritaglia o copri saldo, nome utente e codice della bolletta: servono solo partite, pronostici, quote e vincita.
             </p>
           </Card>
 
