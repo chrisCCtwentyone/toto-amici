@@ -1241,6 +1241,152 @@ def ultima_schedina_vinta(movimenti, righe, partite):
     }
 
 
+# --- Profili personali (scheda «Il mio andamento») ---
+
+MIN_PRONOSTICI_SQUADRA = 3   # sotto questa soglia una squadra non e' un dato solido
+MAX_SQUADRE_PROFILO = 3
+_GRUPPI_PRONOSTICO = ("1", "X", "2", "1X", "X2", "12", "over", "under", "goal", "nogoal", "pari_dispari",
+                      "combinato", "altro")
+_TIPOLOGIE_ORDINE = ("combo", "fisse", "doppie_chance", "variabili")
+
+
+def gruppo_pronostico(pronostico):
+    """Famiglia di un pronostico normalizzato: "1", "X", "2", "1X", "X2", "12",
+    "over", "under" (qualunque soglia), "goal", "nogoal", "pari_dispari",
+    "combinato" (contiene "+"), "altro". None per i pronostici annullati."""
+    p = str(pronostico).strip().upper()
+    if "ANNULLATA" in p:
+        return None
+    if "+" in p:
+        return "combinato"
+    if p in ("1", "X", "2", "1X", "X2", "12"):
+        return p
+    if p.startswith("OVER"):
+        return "over"
+    if p.startswith("UNDER"):
+        return "under"
+    if p in ("GOAL", "NOGOAL"):
+        return p.lower()
+    if p in ("PARI", "DISPARI"):
+        return "pari_dispari"
+    return "altro"
+
+
+def _tasso(vinte, totali):
+    """Percentuale a 1 decimale, UGUALE a quella di statistiche_per_giocatore; None se non c'e' niente."""
+    return round(vinte / totali * 100, 1) if totali else None
+
+
+def _squadre_profilo(conteggi):
+    """(migliori, peggiori): al massimo MAX_SQUADRE_PROFILO squadre con almeno
+    MIN_PRONOSTICI_SQUADRA pronostici giocati. Le migliori hanno almeno una
+    vinta, le peggiori almeno una persa e non ripetono una gia' fra le migliori."""
+    voci = [{"squadra": s, "vinte": v, "totali": t, "win_rate": _tasso(v, t)}
+            for s, (v, t) in sorted(conteggi.items()) if t >= MIN_PRONOSTICI_SQUADRA]
+    migliori = sorted((x for x in voci if x["vinte"] > 0), key=lambda x: (-x["vinte"] / x["totali"], -x["totali"], x["squadra"]))
+    migliori = migliori[:MAX_SQUADRE_PROFILO]
+    scelte = {x["squadra"] for x in migliori}
+    peggiori = sorted((x for x in voci if x["vinte"] < x["totali"] and x["squadra"] not in scelte),
+                      key=lambda x: (x["vinte"] / x["totali"], -x["totali"], x["squadra"]))
+    return migliori, peggiori[:MAX_SQUADRE_PROFILO]
+
+
+def profili_giocatori(classifica, righe_ab, info, movimenti, schedine, stats):
+    """Sezione opzionale `profili` (§8bis): un elemento per giocatore ATTIVO,
+    nello stesso ordine di classifica.giocatori. Numeri aggregati, mai righe.
+
+    classifica: la sezione `classifica` (N9); righe_ab/info: da
+    abbina_righe_a_partite; movimenti: N4; schedine: da N8; stats: N13.
+    Riusa le funzioni che alimentano Classifica e Statistiche (stesso
+    ranking, stessi totali, stessa percentuale): niente conti paralleli.
+    Conta solo vinta/persa: da_verificare, in_corso, annullata ecc. no.
+    """
+    giocatori = classifica["giocatori"]
+    lunghezza = max((len(g["punti_per_giornata"]) for g in giocatori), default=0)
+
+    # posizione dopo ogni giornata: stesso ranking sportivo della classifica,
+    # con i pronostici vinti fino a quella giornata inclusa
+    vinte_per_giornata = {}
+    for r in righe_ab:
+        if r["esito"] == "vinta":
+            vinte_per_giornata.setdefault(r["giocatore"], {}).setdefault(r["giornata"], 0)
+            vinte_per_giornata[r["giocatore"]][r["giornata"]] += 1
+    cumulati = {g["nome"]: 0 for g in giocatori}
+    vittorie = {g["nome"]: 0 for g in giocatori}
+    posizioni = {g["nome"]: [] for g in giocatori}
+    for n in range(1, lunghezza + 1):
+        for g in giocatori:
+            cumulati[g["nome"]] += g["punti_per_giornata"][n - 1] or 0
+            vittorie[g["nome"]] += vinte_per_giornata.get(g["nome"], {}).get(n, 0)
+        pos, _ = _ranking_sportivo(cumulati, vittorie)
+        for g in giocatori:
+            posizioni[g["nome"]].append(pos[g["nome"]])
+
+    per_tipologia, per_gruppo, per_squadra = {}, {}, {}
+    for r in righe_ab:
+        if r["esito"] not in ("vinta", "persa"):
+            continue
+        vinta = r["esito"] == "vinta"
+        nome = r["giocatore"]
+        for tabella, chiave in ((per_tipologia, r["tipologia"]), (per_gruppo, gruppo_pronostico(r["pronostico"]))):
+            if chiave is not None:
+                v, t = tabella.setdefault(nome, {}).get(chiave, (0, 0))
+                tabella[nome][chiave] = (v + vinta, t + 1)
+        partita = _partita_ufficiale(r, info)
+        squadra = squadra_scelta(r["pronostico"], partita) if partita else None
+        if squadra:
+            v, t = per_squadra.setdefault(nome, {}).get(squadra, (0, 0))
+            per_squadra[nome][squadra] = (v + vinta, t + 1)
+
+    chiuse = {}   # (giocatore, giornata) -> entrata in Cassa, dal verdetto di Cassa
+    for m in movimenti:
+        pos = m["descrizione"].lower().find(MARCATORE_SCHEDINA_CHIUSA)
+        if pos > 0 and m["giornata"] is not None:
+            chiave = (m["descrizione"][:pos].strip().upper(), m["giornata"])
+            chiuse[chiave] = m["entrata"] or 0.0
+    vincita_di = {(s["giocatore"], s["giornata"]): s["vincita_potenziale"] for s in schedine}
+    giocate = {}
+    for s in schedine:
+        giocate[s["giocatore"]] = giocate.get(s["giocatore"], 0) + 1
+    stat = {s["nome"]: s for s in stats}
+
+    risultato = []
+    for g in giocatori:
+        nome = g["nome"]
+        punti = [(p, n) for n, p in enumerate(g["punti_per_giornata"], start=1) if p is not None]
+        migliore = min(punti, key=lambda x: (-x[0], x[1])) if punti else None
+        peggiore = min(punti, key=lambda x: (x[0], x[1])) if punti else None
+        if migliore and peggiore[0] == migliore[0]:
+            peggiore = None
+        s = stat.get(nome)
+        mie = {gio for (n, gio) in chiuse if n == nome}
+        migliori, peggiori = _squadre_profilo(per_squadra.get(nome, {}))
+        risultato.append({
+            "nome": nome,
+            "posizioni": posizioni[nome],
+            "giornata_migliore": {"giornata": migliore[1], "punti": migliore[0]} if migliore else None,
+            "giornata_peggiore": {"giornata": peggiore[1], "punti": peggiore[0]} if peggiore else None,
+            "pronostici": {"vinte": s["vinte"] if s else 0, "totali": s["totali"] if s else 0,
+                           "win_rate": s["win_rate"] if s else None},
+            "per_tipologia": [{"tipologia": t, "vinte": per_tipologia.get(nome, {}).get(t, (0, 0))[0],
+                               "totali": per_tipologia.get(nome, {}).get(t, (0, 0))[1],
+                               "win_rate": _tasso(*per_tipologia.get(nome, {}).get(t, (0, 0)))}
+                              for t in _TIPOLOGIE_ORDINE],
+            "per_pronostico": [{"gruppo": k, "vinte": per_gruppo[nome][k][0], "totali": per_gruppo[nome][k][1],
+                                "win_rate": _tasso(*per_gruppo[nome][k])}
+                               for k in _GRUPPI_PRONOSTICO if k in per_gruppo.get(nome, {})],
+            "schedine": {
+                "giocate": giocate.get(nome, 0),
+                "vinte": len(mie),
+                "vincite": round(math.fsum(vincita_di.get((nome, gio), 0.0) for gio in mie), 2),
+                "versato_cassa": round(math.fsum(chiuse[(nome, gio)] for gio in mie), 2),
+            },
+            "squadre_migliori": migliori,
+            "squadre_peggiori": peggiori,
+        })
+    return risultato
+
+
 # --- N19: Coppa ---
 
 def _righe_giocate_legacy(righe):
@@ -1393,6 +1539,7 @@ def costruisci_snapshot_con_avvisi(righe_classifica, righe_cassa, righe_giocate,
         },
         "coppa": coppa_snapshot(classifica_righe, righe),
         "regole": json.loads(json.dumps(REGOLE)),
+        "profili": profili_giocatori(classifica, righe_ab, info, movimenti, schedine, stats),
     }
     return snapshot, _avvisi_snapshot(classifica_righe, movimenti, scartate, righe_ab, info)
 

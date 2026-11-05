@@ -5,7 +5,7 @@ import { PallinoLive } from "../componenti";
 
 /** Titolo con la stagione (dallo snapshot), "Aggiornato alle HH:MM del gg/mm" e interruttore del tema. */
 export default function Intestazione() {
-  const { snapshot, segnale, vecchiaia, fase } = useDati();
+  const { snapshot, segnale, vecchiaia, fase, daCache, aggiornamentoFallito } = useDati();
   const { tema, alterna } = useTema();
   const vecchio = vecchiaia?.vecchio ?? false;
   const nelPassato = segnale ? new Date(segnale.ultimo_controllo_il) : null;
@@ -23,6 +23,8 @@ export default function Intestazione() {
               <PallinoLive tono={vecchio ? "oro" : "live"} lampeggia={!vecchio} />
               <span>{testoAggiornamento(nelPassato)}</span>
             </>
+          ) : snapshot && daCache && !aggiornamentoFallito ? (
+            <span>Aggiornamento in corso…</span>
           ) : snapshot ? (
             <span>Aggiornamento non verificabile</span>
           ) : fase === "errore" ? null : (

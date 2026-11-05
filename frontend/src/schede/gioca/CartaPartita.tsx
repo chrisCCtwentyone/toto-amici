@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { Card } from "../../componenti";
 import { formattaGiornoEsteso, formattaOra } from "../../lib/format";
-import { DOPPIE, etichettaPronostico, FISSE, VARIABILI, VARIABILI_COMBO, type PartitaAperta } from "../../../worker/schedina";
+import { DOPPIE, etichettaPronostico, FISSE, quotaValida, SOGLIA_QUOTA_ALTA, VARIABILI, VARIABILI_COMBO, type PartitaAperta } from "../../../worker/schedina";
+import { parseQuota } from "./vincita";
 import { impostaCombo, pronosticoDi, tocca, type Gruppo, type Scelta } from "./stato";
 
 function Tasto({ attivo, onClick, children }: { attivo: boolean; onClick: () => void; children: ReactNode }) {
@@ -45,9 +46,13 @@ function stato(c: Scelta): string {
   return c.fissa ? "Combo: manca Over, Under, Goal o NoGoal" : "Combo: manca il 1 X 2";
 }
 
-/** Una partita: tasti dei pronostici, interruttore Combo, casella «quota ≥ 3,50». Solo presentazione. */
+/** Una partita: tasti dei pronostici, interruttore Combo, campo «Quota». Solo presentazione. */
 export default function CartaPartita({ partita, scelta, onChange }: { partita: PartitaAperta; scelta: Scelta; onChange: (s: Scelta) => void }) {
   const metti = (g: Gruppo) => (v: string) => onChange(tocca(scelta, g, v));
+  const idQuota = `quota-${partita.id}`;
+  const quotaTesto = scelta.quota.trim();
+  const quota = parseQuota(scelta.quota);
+  const valida = quotaValida(quota);
   const fatta = pronosticoDi(scelta) !== null;
   return (
     <Card
@@ -88,15 +93,35 @@ export default function CartaPartita({ partita, scelta, onChange }: { partita: P
           </>
         )}
       </div>
-      <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 border-t border-linea pt-2 text-ink">
-        <input
-          type="checkbox"
-          checked={scelta.quota}
-          onChange={(e) => onChange({ ...scelta, quota: e.target.checked })}
-          className="h-6 w-6 flex-none cursor-pointer accent-marchio"
-        />
-        Quota ≥ 3,50
-      </label>
+      <div className="mt-3 border-t border-linea pt-2">
+        <label htmlFor={idQuota} className="mb-1 block font-semibold text-ink">
+          Quota <span className="font-normal text-ink-2">di {partita.casa}–{partita.ospite}</span>
+        </label>
+        <div className="flex items-center gap-3">
+          <input
+            id={idQuota}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="Es. 3,75"
+            value={scelta.quota}
+            onChange={(e) => onChange({ ...scelta, quota: e.target.value })}
+            aria-describedby={`${idQuota}-aiuto`}
+            aria-invalid={quotaTesto !== "" && !valida}
+            className="min-h-11 w-32 rounded-diretta border-2 border-linea bg-superficie-2 px-3 text-ink"
+          />
+          {valida && quota >= SOGLIA_QUOTA_ALTA && (
+            <span className="font-bold text-oro-testo"><span aria-hidden="true">★ </span>Punti doppi</span>
+          )}
+        </div>
+        <p id={`${idQuota}-aiuto`} className={`mt-1 text-sm ${quotaTesto !== "" && !valida ? "text-persa" : "text-ink-2"}`}>
+          {quotaTesto === ""
+            ? "Copiala dalla bolletta."
+            : valida
+              ? `Letto: ${String(quota).replace(".", ",")}`
+              : "Non capisco la quota: scrivila come 3,75 (da 1,01 a 1000, al massimo 2 decimali)."}
+        </p>
+      </div>
     </Card>
   );
 }

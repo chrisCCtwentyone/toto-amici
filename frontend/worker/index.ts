@@ -78,34 +78,19 @@ async function leggiAperta(env: Env): Promise<GiornataAperta | null> {
 
 const scaduta = (aperta: GiornataAperta, ora: number) => ora >= Date.parse(aperta.scadenza_il);
 
-async function riceviSchedina(request: Request, env: Env): Promise<Response> {
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_CORPO) return errore(413, "Schedina troppo grande.");
-  const testo = await request.text();
-  if (testo.length > MAX_CORPO) return errore(413, "Schedina troppo grande.");
-  let dati: unknown;
-  try {
-    dati = JSON.parse(testo);
-  } catch {
-    return errore(400, "Dati non validi.");
-  }
-  const invio = leggiInvio(dati);
-  if (!invio) return errore(400, "Dati non validi.");
-  const { schedina, password } = invio;
-
-  const aperta = await leggiAperta(env);
-  if (!aperta) return errore(503, "La giornata non e' ancora disponibile: riprova fra qualche minuto.");
-  const ora = Date.now();
-  if (scaduta(aperta, ora)) return errore(409, `Tempo scaduto: le schedine della Giornata ${aperta.giornata} sono chiuse.`);
-  const errori = erroriSchedina(schedina, aperta);
-  if (errori.length) return errore(422, "La schedina non e' completa.", { errori });
-
-  const chiaveTentativi = `${schedina.giocatore}|${request.headers.get("cf-connecting-ip") ?? "?"}`;
+/**
+ * Controllo password e conteggio dei tentativi sbagliati (5 per nome+IP = 15 minuti di blocco),
+ * UNICO per invio e lettura della propria schedina: passare dall'altro endpoint non regala tentativi.
+ * null = password giusta; altrimenti la risposta d'errore da restituire.
+ */
+async function controllaPassword(request: Request, env: Env, giocatore: string, password: string, ora: number): Promise<Response | null> {
+  const chiaveTentativi = `${giocatore}|${request.headers.get("cf-connecting-ip") ?? "?"}`;
   const t = tentativi.get(chiaveTentativi);
   if (t && t.n >= MAX_TENTATIVI && t.fino > ora) {
     return errore(429, "Troppi tentativi con la password sbagliata: riprova fra 15 minuti.");
   }
   const credenziali = await env.SNAPSHOT.get<{ sale: string; impronta: string }>(
-    `password_${schedina.giocatore}`, { type: "json" },
+    `password_${giocatore}`, { type: "json" },
   );
   if (!credenziali) return errore(403, "Non hai ancora una password: chiedila a un admin.");
   const enc = new TextEncoder();
@@ -117,6 +102,56 @@ async function riceviSchedina(request: Request, env: Env): Promise<Response> {
     return errore(403, "Password sbagliata.");
   }
   tentativi.delete(chiaveTentativi);
+  return null;
+}
+
+async function leggiCorpoJson(request: Request): Promise<unknown | Response> {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_CORPO) return errore(413, "Schedina troppo grande.");
+  const testo = await request.text();
+  if (testo.length > MAX_CORPO) return errore(413, "Schedina troppo grande.");
+  try {
+    return JSON.parse(testo);
+  } catch {
+    return errore(400, "Dati non validi.");
+  }
+}
+
+/** «Riprendi la mia schedina»: restituisce SOLO la consegna di chi chiede, e solo con la password giusta. */
+async function miaSchedina(request: Request, env: Env): Promise<Response> {
+  const dati = await leggiCorpoJson(request);
+  if (dati instanceof Response) return dati;
+  const d = dati as Record<string, unknown> | null;
+  if (!d || typeof d.giocatore !== "string" || typeof d.password !== "string" || d.password.length > 100) {
+    return errore(400, "Dati non validi.");
+  }
+  const aperta = await leggiAperta(env);
+  if (!aperta) return errore(503, "La giornata non e' ancora disponibile: riprova fra qualche minuto.");
+  const ora = Date.now();
+  if (scaduta(aperta, ora)) return errore(409, `Tempo scaduto: le schedine della Giornata ${aperta.giornata} sono ormai pubbliche.`);
+  if (!aperta.giocatori.includes(d.giocatore)) return errore(400, "Dati non validi.");
+  const rifiuto = await controllaPassword(request, env, d.giocatore, d.password, ora);
+  if (rifiuto) return rifiuto;
+  const consegna = await env.SNAPSHOT.get(`consegna_G${aperta.giornata}_${d.giocatore}`, { type: "text" });
+  if (consegna === null) return errore(404, "Non hai ancora consegnato la schedina di questa giornata.");
+  return risposta(consegna, NO_STORE);
+}
+
+async function riceviSchedina(request: Request, env: Env): Promise<Response> {
+  const dati = await leggiCorpoJson(request);
+  if (dati instanceof Response) return dati;
+  const invio = leggiInvio(dati);
+  if (!invio) return errore(400, "Dati non validi.");
+  const { schedina, password } = invio;
+
+  const aperta = await leggiAperta(env);
+  if (!aperta) return errore(503, "La giornata non e' ancora disponibile: riprova fra qualche minuto.");
+  const ora = Date.now();
+  if (scaduta(aperta, ora)) return errore(409, `Tempo scaduto: le schedine della Giornata ${aperta.giornata} sono chiuse.`);
+  const errori = erroriSchedina(schedina, aperta);
+  if (errori.length) return errore(422, "La schedina non e' completa.", { errori });
+
+  const rifiuto = await controllaPassword(request, env, schedina.giocatore, password, ora);
+  if (rifiuto) return rifiuto;
 
   const nomi = new Map(aperta.partite.map((p) => [p.id, `${p.casa}-${p.ospite}`]));
   const consegna: Consegna = {
@@ -217,6 +252,13 @@ export default {
         return risposta(JSON.stringify({ errore: "metodo non ammesso" }), { allow: "POST" }, 405);
       }
       return riceviSchedina(request, env);
+    }
+
+    if (url.pathname === "/api/mia-schedina") {
+      if (request.method !== "POST") {
+        return risposta(JSON.stringify({ errore: "metodo non ammesso" }), { allow: "POST" }, 405);
+      }
+      return miaSchedina(request, env);
     }
 
     if (request.method !== "GET" && request.method !== "HEAD") {

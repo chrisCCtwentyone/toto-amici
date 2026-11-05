@@ -1,5 +1,5 @@
 /**
- * Registro delle sette schede. Per aggiungere/rinominare una scheda si tocca SOLO qui
+ * Registro delle schede. Per aggiungere/rinominare una scheda si tocca SOLO qui
  * (e il file della scheda). Ogni scheda e' caricata a richiesta (un blocco di codice a parte):
  * il peso di una scheda non rallenta le altre.
  */
@@ -10,14 +10,21 @@ export interface DefinizioneScheda {
   id: string;
   etichetta: string;
   Componente: LazyExoticComponent<ComponentType>;
+  /** lo stesso import() del componente: main.tsx lo avvia prima del render per la scheda iniziale */
+  carica: () => Promise<{ default: ComponentType }>;
 }
 
+const scheda = (id: string, etichetta: string, carica: () => Promise<{ default: ComponentType }>): DefinizioneScheda => ({
+  id, etichetta, carica, Componente: lazy(carica),
+});
+
 export const SCHEDE: readonly DefinizioneScheda[] = [
-  { id: "classifica", etichetta: "Classifica & Cassa", Componente: lazy(() => import("./ClassificaCassa")) },
-  { id: "gioca", etichetta: "Gioca", Componente: lazy(() => import("./Gioca")) },
-  { id: "live", etichetta: "Schedine Live", Componente: lazy(() => import("./SchedineLive")) },
-  { id: "confronto", etichetta: "Confronto Giocate", Componente: lazy(() => import("./ConfrontoGiocate")) },
-  { id: "statistiche", etichetta: "Statistiche", Componente: lazy(() => import("./Statistiche")) },
-  { id: "coppa", etichetta: "Coppa", Componente: lazy(() => import("./Coppa")) },
-  { id: "regolamento", etichetta: "Regolamento", Componente: lazy(() => import("./Regolamento")) },
+  scheda("classifica", "Classifica & Cassa", () => import("./ClassificaCassa")),
+  scheda("gioca", "Gioca", () => import("./Gioca")),
+  scheda("live", "Schedine Live", () => import("./SchedineLive")),
+  scheda("confronto", "Confronto Giocate", () => import("./ConfrontoGiocate")),
+  scheda("statistiche", "Statistiche", () => import("./Statistiche")),
+  scheda("andamento", "Il mio andamento", () => import("./IlMioAndamento")),
+  scheda("coppa", "Coppa", () => import("./Coppa")),
+  scheda("regolamento", "Regolamento", () => import("./Regolamento")),
 ];

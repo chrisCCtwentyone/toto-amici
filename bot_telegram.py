@@ -1380,6 +1380,7 @@ NOME_FOGLIO_STATO = "Stato"
 CHIAVE_ULTIMO_RIEPILOGO = "ultima_giornata_riepilogo"
 CHIAVE_ULTIMO_AUTO_UPDATE = "ultimo_auto_update"
 CHIAVE_AVVISI_SNAPSHOT = "avvisi_snapshot"  # impronta degli avvisi gia' mandati agli admin (Fase 1B)
+CHIAVE_SCHEDINE_SITO_IMPORTATE = "schedine_sito_importate"  # ultima giornata le cui schedine del sito sono nel foglio
 
 
 def leggi_stato(chiave, default=None, service=None):
@@ -1497,7 +1498,9 @@ def archivia_stagione(etichetta):
     # Idem per gli avvisi dello snapshot (deduplica per testo, ma i testi nominano giornate).
     global _avvisi_visti
     _avvisi_visti = None
-    for chiave in (CHIAVE_ULTIMO_RIEPILOGO, CHIAVE_ULTIMO_AUTO_UPDATE, CHIAVE_AVVISI_SNAPSHOT):
+    # Idem per l'importazione delle schedine del sito: la Giornata 1 dell'anno dopo non e' gia' importata.
+    for chiave in (CHIAVE_ULTIMO_RIEPILOGO, CHIAVE_ULTIMO_AUTO_UPDATE, CHIAVE_AVVISI_SNAPSHOT,
+                   CHIAVE_SCHEDINE_SITO_IMPORTATE):
         try:
             scrivi_stato(chiave, "")
         except Exception as e:
@@ -2717,6 +2720,13 @@ async def task_aggiornamento_automatico(context: ContextTypes.DEFAULT_TYPE):
         # Il report e' gia' partito: si perde solo la protezione dal doppio invio.
         logging.error("Non ho potuto salvare lo stato dell'AUTO UPDATE: %s", e)
 
+def testo_sollecito_gruppo(giornata, mancanti):
+    """Testo per il gruppo WhatsApp: niente pronostici, solo chi manca."""
+    return (f"⏰ Giornata {giornata}: fra circa 25 minuti si chiudono le schedine sul sito!\n"
+            f"Mancano ancora: {', '.join(mancanti)}.\n"
+            "Compilatela nella scheda «Gioca»: https://toto-amici.totoamici.workers.dev/#gioca")
+
+
 async def task_controlla_schedine_mancanti(context: ContextTypes.DEFAULT_TYPE):
     """Controlla chi non ha ancora caricato la schedina per la giornata corrente.
     Viene chiamata da un job schedulato 30 min prima della prima partita.
@@ -2735,15 +2745,29 @@ async def task_controlla_schedine_mancanti(context: ContextTypes.DEFAULT_TYPE):
         for riga in righe:
             if len(riga) >= 2 and riga_e_della_giornata(riga[0], giornata):
                 giocatori_presenti.add(str(riga[1]).strip().lower())
-        
+        # Dal 05/11/2026 le schedine arrivano soprattutto dal sito e finiscono nel
+        # foglio solo alla scadenza: chi ha consegnato sul sito non manca. Se KV non
+        # risponde si avvisa lo stesso, solo con il foglio (lo dice il messaggio).
+        sito_ok = False
+        if pubblicazione_attiva():
+            try:
+                giocatori_presenti |= {n.lower() for n in await asyncio.to_thread(consegne_della_giornata, giornata)}
+                sito_ok = True
+            except Exception as e:
+                logging.warning("Promemoria: consegne del sito non leggibili: %s", _errore_leggibile(e))
+
         mancanti = [g.capitalize() for g in GIOCATORI if g.lower() not in giocatori_presenti]
         
         if mancanti:
             msg = f"⏰ **PROMEMORIA GIORNATA {giornata}**\n\n"
             msg += f"⚠️ Mancano **{len(mancanti)} schedine** a meno di 30 minuti dalla prima partita!\n\n"
             msg += "\n".join([f"❌ {nome}" for nome in mancanti])
-            msg += "\n\nSollecitali subito!"
+            if pubblicazione_attiva() and not sito_ok:
+                msg += "\n\n(Il sito non risponde: controllato solo il foglio Google.)"
+            msg += "\n\nQui sotto il messaggio pronto da incollare nel gruppo."
             await avvisa_admin(context, msg)
+            # Messaggio a parte, senza formattazione: si copia con un tocco.
+            await avvisa_admin(context, testo_sollecito_gruppo(giornata, mancanti), parse_mode=None)
         else:
             await avvisa_admin(context, f"✅ **Giornata {giornata}**: tutte le schedine sono state caricate!")
     except Exception as e:
@@ -3727,7 +3751,11 @@ def formatta_euro_kv(valore):
 def testo_consegna(consegna):
     """La schedina con le righe numerate, testo semplice (va inviata senza parse_mode:
     i pronostici contengono underscore)."""
-    righe = [f"{i}. {r.get('partita', '?')}: {r.get('pronostico', '?')}{' *' if r.get('quota_alta') else ''}"
+    def quota(r):
+        q = r.get("quota")
+        testo = f" @ {formatta_euro_kv(q).replace(' EUR', '')}" if isinstance(q, (int, float)) and not isinstance(q, bool) else ""
+        return testo + (" *" if r.get("quota_alta") else "")
+    righe = [f"{i}. {r.get('partita', '?')}: {r.get('pronostico', '?')}{quota(r)}"
              for i, r in enumerate(consegna.get("righe", []), start=1)]
     conteggi = {c: 0 for c in LIMITI_SCHEDINA}
     for r in consegna.get("righe", []):
@@ -3789,6 +3817,18 @@ async def correggi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not argomenti:
         await rispondi(testo_consegna(consegna) + "\n\n" + ISTRUZIONI_CORREGGI)
         return
+    # Dopo l'importazione i punti si calcolano dal foglio: correggere solo la copia
+    # del sito non cambierebbe niente, e farebbe credere il contrario.
+    try:
+        righe_foglio = righe_schedina_esistente(await asyncio.to_thread(leggi_giocate_foglio), nome, giornata)
+    except Exception as e:
+        logging.warning("/correggi: Giocate non leggibile, correggo solo il sito: %s", e)
+        righe_foglio = []
+    if righe_foglio:
+        await rispondi(f"ℹ️ La schedina di {nome} della Giornata {giornata} e' gia' nel foglio Google "
+                       f"(Giocate, righe {righe_foglio[0]}-{righe_foglio[-1]}): i punti si calcolano da li', "
+                       "quindi correggila direttamente nel foglio.")
+        return
     try:
         nuova, descrizione = applica_correzione(consegna, argomenti)
     except ValueError as e:
@@ -3828,6 +3868,23 @@ def blocchi_messaggio(parti, limite=LIMITE_TESTO_TELEGRAM):
     return blocchi + ([corrente] if corrente else [])
 
 
+def consegne_della_giornata(giornata):
+    """{NOME: consegna} delle schedine del sito per quella giornata (una lettura KV per giocatore)."""
+    trovate = {}
+    for g in GIOCATORI:
+        grezza = leggi_kv(f"consegna_G{giornata}_{g.upper()}")
+        if grezza is not None:
+            trovate[g.upper()] = json.loads(grezza)
+    return trovate
+
+
+def leggi_giocate_foglio():
+    """Righe di Giocate!A:H (1 = intestazione), per i controlli «e' gia' nel foglio?»."""
+    return connetti_sheets().spreadsheets().values().get(
+        spreadsheetId=SPREADSHEET_ID, range="Giocate!A:H"
+    ).execute(num_retries=3).get("values", [])
+
+
 async def schedine_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not e_admin(update.effective_user.id): return
     chi = update.effective_user.id
@@ -3853,30 +3910,226 @@ async def schedine_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
     ancora_aperta = giornata in scadenze and scadenze[giornata] > adesso
 
-    def leggi_tutte():
-        trovate = {}
-        for g in GIOCATORI:
-            grezza = leggi_kv(f"consegna_G{giornata}_{g.upper()}")
-            if grezza is not None:
-                trovate[g.upper()] = json.loads(grezza)
-        return trovate
     try:
-        consegne = await asyncio.to_thread(leggi_tutte)
+        consegne = await asyncio.to_thread(consegne_della_giornata, giornata)
     except Exception as e:
         await rispondi(f"❌ Non riesco a leggere le schedine: {_errore_leggibile(e)}")
         return
+    try:
+        foglio = await asyncio.to_thread(leggi_giocate_foglio)
+        nel_foglio = {g.upper() for g in GIOCATORI if righe_schedina_esistente(foglio, g, giornata)}
+    except Exception as e:
+        # Il controllo sul foglio e' un di piu': le schedine si mostrano lo stesso.
+        logging.warning("/schedine: Giocate non leggibile: %s", e)
+        nel_foglio = None
 
     mancano = [g.upper() for g in GIOCATORI if g.upper() not in consegne]
     stato = "APERTA: i giocatori possono ancora correggerle" if ancora_aperta else "chiusa"
     intestazione = f"📋 Schedine dal sito - Giornata {giornata} ({stato})\nConsegnate: {len(consegne)} su {len(GIOCATORI)}"
     if mancano:
-        intestazione += "\nMancano: " + ", ".join(mancano)
-    parti = [intestazione] + [f"{testo_consegna(c)}\nConsegnata il {c.get('consegnata_il', '?')} (UTC)"
-                              for _, c in sorted(consegne.items())]
-    for blocco in blocchi_messaggio(parti):
-        await rispondi(blocco)
+        intestazione += "\nMancano sul sito: " + ", ".join(mancano)
+    if nel_foglio is None:
+        intestazione += "\nFoglio Google non leggibile in questo momento."
+    else:
+        intestazione += f"\nNel foglio Google: {len(nel_foglio)} su {len(GIOCATORI)}"
+        solo_foglio = sorted(nel_foglio - set(consegne))
+        if solo_foglio:
+            intestazione += "\nNel foglio ma non dal sito (foto): " + ", ".join(solo_foglio)
+
+    def blocco(nome, c):
+        testo = f"{testo_consegna(c)}\nConsegnata il {c.get('consegnata_il', '?')} (UTC)"
+        if nel_foglio is not None:
+            testo += "\nNel foglio Google: " + ("si'" if nome in nel_foglio else "non ancora")
+        return testo
+    parti = [intestazione] + [blocco(n, c) for n, c in sorted(consegne.items())]
+    for b in blocchi_messaggio(parti):
+        await rispondi(b)
     if ancora_aperta and consegne:
         await traccia_azione(update, context, f"ha guardato le schedine dal sito della Giornata {giornata}, ancora aperta")
+
+
+# ------------------------------------------
+# Importazione: alla scadenza le schedine del sito vanno nel foglio Giocate
+# ------------------------------------------
+# Decisione dell'utente (05/11/2026): automatica, senza conferma. Il salvataggio
+# e' lo stesso delle foto (scrivi_su_sheets_con_regole, dentro il lock), quindi
+# una schedina gia' nel foglio non si raddoppia mai: se un admin ha gia'
+# caricato la foto vale la foto (decisione del 31/10) e il bot segnala solo le
+# righe diverse. Ripetere l'importazione e' innocuo: e' il motivo per cui
+# basta un job ogni 10 minuti e lo stato nel foglio serve solo a non rifare
+# letture e avvisi.
+INTERVALLO_IMPORTAZIONE_S = 600
+GIORNI_RECUPERO_IMPORTAZIONE = 4   # oltre, una giornata chiusa non si importa piu' da sola
+# Solo per non ripetere lo stesso avviso a ogni giro (il ricordo vero e' nel foglio Stato).
+_ultima_importazione = {"giornata": None, "testo": None}
+
+
+def quota_per_foglio(riga):
+    """Quota nel formato del foglio («3,75»). Le consegne fatte prima che il sito
+    chiedesse la quota hanno solo la stella: 3,50 se accesa (i punti doppi restano
+    giusti), vuota altrimenti. L'avviso agli admin le elenca."""
+    q = riga.get("quota")
+    if isinstance(q, (int, float)) and not isinstance(q, bool) and q > 0:
+        return f"{q:.2f}".replace(".", ",")
+    return "3,50" if riga.get("quota_alta") else ""
+
+
+def json_da_consegna(consegna):
+    """Consegna del sito -> JSON nella forma che scrivi_su_sheets_con_regole legge
+    (la stessa di Gemini). Un pronostico che non ha categoria solleva ValueError:
+    mai indovinare (il sito li valida, quindi non dovrebbe succedere)."""
+    eventi = {c: [] for c in CATEGORIE_SCHEDINA}
+    for r in consegna.get("righe", []):
+        pronostico = str(r.get("pronostico", ""))
+        categoria = categoria_da_pronostico(pronostico)
+        if categoria is None:
+            raise ValueError(f"pronostico non riconosciuto «{pronostico}» su {r.get('partita', '?')}")
+        eventi[categoria].append({"partita": r.get("partita", ""), "pronostico": pronostico,
+                                  "quota": quota_per_foglio(r)})
+    return json.dumps({"vincita_potenziale": str(consegna.get("vincita", 0)), "eventi": eventi})
+
+
+def differenze_sito_foglio(consegna, righe_foglio, giornata, partite_giornata):
+    """Righe in cui la schedina del sito e quella gia' nel foglio (dalla foto)
+    non coincidono: pronostico, stella quota >= 3,50, partita mancante, vincita.
+    Le partite si abbinano solo con abbina_partita: una riga del foglio che non
+    trova la sua partita si segnala, non si indovina."""
+    nome = str(consegna.get("giocatore", "")).upper()
+    mie = [r for r in righe_foglio[1:] if len(r) > 1 and riga_e_della_giornata(r[0], giornata)
+           and str(r[1]).strip().upper() == nome]
+    differenze, viste = [], set()
+    dal_foglio = {}
+    for r in mie:
+        partita = abbina_partita(r[2] if len(r) > 2 else "", partite_giornata)
+        if partita is None:
+            differenze.append(f"{r[2] if len(r) > 2 else '?'}: nel foglio, partita non riconosciuta")
+            continue
+        pronostico = str(r[4]).replace("(ANNULLATA ECCESSO)", "").strip() if len(r) > 4 else ""
+        quota = estrai_numero(r[5]) if len(r) > 5 and str(r[5]).strip() else 0
+        dal_foglio[partita["id"]] = (normalizza_pronostico(pronostico), (quota or 0) >= 3.5)
+    for riga in consegna.get("righe", []):
+        pid = riga.get("partita_id")
+        viste.add(pid)
+        nome_partita = riga.get("partita", "?")
+        sito = (riga.get("pronostico"), bool(riga.get("quota_alta")))
+        if pid not in dal_foglio:
+            differenze.append(f"{nome_partita}: sul sito {sito[0]}, nel foglio manca")
+            continue
+        foglio = dal_foglio[pid]
+        if foglio[0] != sito[0]:
+            differenze.append(f"{nome_partita}: sito {sito[0]}, foglio {foglio[0]}")
+        elif foglio[1] != sito[1]:
+            differenze.append(f"{nome_partita}: quota >= 3,50 sul sito {'si' if sito[1] else 'no'}, "
+                              f"nel foglio {'si' if foglio[1] else 'no'}")
+    for pid in dal_foglio.keys() - viste:
+        nome_partita = next((f"{p['homeTeam'].get('shortName') or p['homeTeam'].get('name')}-"
+                             f"{p['awayTeam'].get('shortName') or p['awayTeam'].get('name')}"
+                             for p in partite_giornata if p.get("id") == pid), str(pid))
+        differenze.append(f"{nome_partita}: nel foglio, non sul sito")
+    vincita_foglio = next((estrai_numero(r[7]) for r in mie if len(r) > 7 and str(r[7]).strip()), None)
+    vincita_sito = consegna.get("vincita")
+    if vincita_foglio is not None and isinstance(vincita_sito, (int, float)) and abs(vincita_foglio - vincita_sito) > 0.005:
+        differenze.append(f"vincita: sito {formatta_euro_kv(vincita_sito)}, foglio {formatta_euro_kv(vincita_foglio)}")
+    return differenze
+
+
+async def importa_schedine_sito(giornata, partite_giornata):
+    """Scrive nel foglio le schedine del sito di quella giornata. Restituisce un
+    dict con importate, uguali, diverse {NOME: [differenze]}, senza_quota, errori.
+    Non solleva: un giocatore che fallisce non ferma gli altri."""
+    # errori = guasti passeggeri (Sheets, KV): si riprova al giro dopo.
+    # scartate = schedine che non si possono scrivere cosi' come sono: riprovare non serve.
+    esito = {"importate": [], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": []}
+    consegne = await asyncio.to_thread(consegne_della_giornata, giornata)
+    foglio = None
+    for nome, consegna in sorted(consegne.items()):
+        try:
+            dati = json_da_consegna(consegna)
+        except ValueError as e:
+            esito["scartate"].append(f"{nome}: {e}")
+            continue
+        try:
+            async with lock_salvataggio_schedina():
+                await asyncio.to_thread(scrivi_su_sheets_con_regole, nome, giornata, dati)
+            esito["importate"].append(nome)
+            if any("quota" not in r for r in consegna.get("righe", [])):
+                esito["senza_quota"].append(nome)
+        except SchedinaGiaPresente:
+            try:
+                if foglio is None:
+                    foglio = await asyncio.to_thread(leggi_giocate_foglio)
+                diff = differenze_sito_foglio(consegna, foglio, giornata, partite_giornata)
+            except Exception as e:
+                esito["errori"].append(f"{nome}: gia' nel foglio, confronto non riuscito ({_errore_leggibile(e)})")
+                continue
+            if diff:
+                esito["diverse"][nome] = diff
+            else:
+                esito["uguali"].append(nome)
+        except Exception as e:
+            logging.error("Importazione schedina del sito di %s (G%s) fallita: %s", nome, giornata, _errore_leggibile(e))
+            esito["errori"].append(f"{nome}: {_errore_leggibile(e)}")
+    return esito
+
+
+def testo_importazione(giornata, esito):
+    righe = [f"📥 Schedine del sito - Giornata {giornata}"]
+    if esito["importate"]:
+        righe.append(f"Scritte nel foglio: {len(esito['importate'])} ({', '.join(esito['importate'])})")
+    if esito["uguali"]:
+        righe.append("Gia' nel foglio dalla foto, identiche: " + ", ".join(esito["uguali"]))
+    for nome, diff in sorted(esito["diverse"].items()):
+        righe.append(f"\n⚠️ {nome}: gia' nel foglio dalla foto (vale la foto), ma il sito dice altro:")
+        righe += [f"- {d}" for d in diff]
+    if esito["senza_quota"]:
+        righe.append("\nConsegnate prima che il sito chiedesse le quote (3,50 se c'era la stella, "
+                     "altrimenti vuota): scrivete nel foglio la quota vera di " + ", ".join(esito["senza_quota"]))
+    if esito["scartate"]:
+        righe.append("\n❌ Non importate, da inserire a mano:")
+        righe += [f"- {e}" for e in esito["scartate"]]
+    if esito["errori"]:
+        righe.append("\n❌ Non importate per un guasto, riprovo fra 10 minuti:")
+        righe += [f"- {e}" for e in esito["errori"]]
+    if len(righe) == 1:
+        righe.append("Nessuna schedina consegnata dal sito.")
+    return "\n".join(righe)
+
+
+async def task_importa_schedine_sito(context: ContextTypes.DEFAULT_TYPE):
+    """Ogni 10 minuti: se l'ultima giornata chiusa (negli ultimi giorni) non e'
+    ancora stata importata, la importa e avvisa tutti gli admin."""
+    try:
+        if not pubblicazione_attiva() or in_pausa_notturna(datetime.now(TZ_ROMA)):
+            return
+        partite = await asyncio.to_thread(partite_football_data)
+        adesso = datetime.now(pytz.UTC)
+        chiuse = [g for g, s in scadenze_schedine(partite).items()
+                  if s <= adesso and adesso - s < timedelta(days=GIORNI_RECUPERO_IMPORTAZIONE)]
+        if not chiuse:
+            return
+        giornata = max(chiuse)
+        if _ultima_importazione["giornata"] == giornata:
+            return
+        if str(await asyncio.to_thread(leggi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, "")) == str(giornata):
+            _ultima_importazione["giornata"] = giornata
+            return
+        partite_giornata = [m for m in partite if m.get("matchday") == giornata]
+        esito = await importa_schedine_sito(giornata, partite_giornata)
+        if esito["importate"]:
+            programma_pubblicazione(context)
+        testo = testo_importazione(giornata, esito)
+        if testo != _ultima_importazione["testo"]:
+            await avvisa_admin(context, testo, parse_mode=None)
+            _ultima_importazione["testo"] = testo
+        if not esito["errori"]:
+            _ultima_importazione["giornata"] = giornata
+            try:
+                await asyncio.to_thread(scrivi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, giornata)
+            except Exception as e:
+                # Lo stato non e' mai piu' importante del lavoro: al peggio si rifa' un giro innocuo.
+                logging.warning("Stato importazione non salvato: %s", e)
+    except Exception as e:
+        logging.error("Importazione schedine del sito: errore inatteso: %s", _errore_leggibile(e))
 
 
 COMANDI_ADMIN = [
@@ -3905,7 +4158,9 @@ async def post_init(application: Application):
     risponde «riservato» e' un invito a premerlo. Il controllo vero resta
     comunque nei singoli handler — questo e' solo cosa Telegram mostra.
     """
-    await application.bot.set_my_commands(COMANDI_ADMIN)
+    # Per tutti gli altri nessun comando nel menu: chi non e' admin non deve vedere
+    # nemmeno i nomi dei comandi (verifica di conformita' del 05/11/2026, punto 19).
+    await application.bot.delete_my_commands()
     for admin_id in ADMIN_IDS:
         comandi = COMANDI_OWNER if e_owner(admin_id) else COMANDI_ADMIN
         try:
@@ -3961,6 +4216,8 @@ def main():
     # Snapshot per il sito nuovo: controllo ogni 15 minuti, ripubblica solo se cambiato.
     # Non gira nella pausa notturna (lo controlla il job stesso). Spento senza variabili Cloudflare.
     # first allineato ai minuti :07 :22 :37 :52, lontano dai calcoli (vedi MINUTI_PUBBLICAZIONE).
+    # Schedine del sito nel foglio alla scadenza (idempotente: ripeterla non raddoppia niente).
+    app.job_queue.run_repeating(task_importa_schedine_sito, interval=INTERVALLO_IMPORTAZIONE_S, first=180)
     app.job_queue.run_repeating(task_pubblica_snapshot, interval=INTERVALLO_PUBBLICAZIONE_S,
                                 first=prossimo_orario_pubblicazione(datetime.now(pytz.UTC)))
 

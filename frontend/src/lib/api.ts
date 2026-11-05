@@ -69,3 +69,20 @@ export async function inviaSchedina(s: Schedina, password: string): Promise<{ co
     Array.isArray(dati?.errori) ? dati.errori : [],
   );
 }
+
+/** «Riprendi la mia schedina»: la consegna di questo giocatore (solo con la password giusta). Solo in memoria, mai nello storage. */
+export async function riprendiSchedina(giocatore: string, password: string): Promise<Consegna> {
+  let r: Response;
+  try {
+    r = await fetch("/api/mia-schedina", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ giocatore, password: normalizzaPassword(password) }),
+    });
+  } catch {
+    throw new ErroreInvio(0, "Non riesco a collegarmi. Controlla la connessione e riprova.");
+  }
+  const dati = (await r.json().catch(() => null)) as (Partial<Consegna> & { errore?: string }) | null;
+  if (r.ok && dati && Array.isArray(dati.righe) && typeof dati.vincita === "number") return dati as Consegna;
+  throw new ErroreInvio(r.status, typeof dati?.errore === "string" ? dati.errore : "Qualcosa non ha funzionato: riprova fra poco.");
+}

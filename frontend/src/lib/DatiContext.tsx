@@ -7,6 +7,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { caricaSegnale, caricaSnapshot } from "./api";
+import { leggiSnapshotSalvato, salvaSnapshot } from "./snapshotSalvato";
 import { statoDati, type StatoDati } from "./datiVecchi";
 import { VERSIONE_SCHEMA_SUPPORTATA, type Segnale, type Snapshot } from "../tipi/snapshot";
 
@@ -27,14 +28,20 @@ export interface Dati {
   aggiornamentoFallito: boolean;
   /** istante dell'ultimo aggiornamento riuscito (ms epoch) */
   ultimoAggiornamentoMs: number | null;
+  /** true finche' si mostra lo snapshot salvato alla visita precedente e quello fresco non e' arrivato */
+  daCache: boolean;
   ricarica: () => void;
 }
 
 const Ctx = createContext<Dati | null>(null);
 
 export function DatiProvider({ children }: { children: ReactNode }) {
-  const [fase, setFase] = useState<FaseDati>("caricamento");
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  // Alla prima apertura: ultimo snapshot salvato (se valido), mostrato subito e sostituito appena arriva il fresco.
+  const [salvato] = useState(leggiSnapshotSalvato);
+  const [fase, setFase] = useState<FaseDati>(salvato ? "pronto" : "caricamento");
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(salvato);
+  const [daCache, setDaCache] = useState(salvato !== null);
+  const daCacheRef = useRef(salvato !== null);
   const [segnale, setSegnale] = useState<Segnale | null>(null);
   const [fallito, setFallito] = useState(false);
   const [ultimoMs, setUltimoMs] = useState<number | null>(null);
@@ -81,16 +88,20 @@ export function DatiProvider({ children }: { children: ReactNode }) {
 
       if (nuovoSnapshot) {
         haSnapshot.current = true;
+        daCacheRef.current = false;
+        setDaCache(false);
         setSnapshot(nuovoSnapshot);
+        salvaSnapshot(nuovoSnapshot);
         impronta.current = nuovoSegnale?.impronta ?? impronta.current;
         setFase("pronto");
-      } else if (primaVolta) {
+      } else if (primaVolta && !daCacheRef.current) {
         setFase("errore");
         return;
       }
       setSegnale(nuovoSegnale);
       // segnale illeggibile ma snapshot buono: non si butta via il lavoro, si segnala il problema
-      setFallito(nuovoSegnale === null);
+      // con lo snapshot solo salvato, un segnale fresco NON basta a dire "dati aggiornati"
+      setFallito(nuovoSegnale === null || daCacheRef.current);
       if (nuovoSegnale) setUltimoMs(Date.now());
     } finally {
       inCorso.current = false;
@@ -128,9 +139,10 @@ export function DatiProvider({ children }: { children: ReactNode }) {
       vecchiaia: segnale ? statoDati(segnale, adesso) : null,
       aggiornamentoFallito: fallito,
       ultimoAggiornamentoMs: ultimoMs,
+      daCache,
       ricarica: () => void carica(true),
     }),
-    [fase, snapshot, segnale, adesso, fallito, ultimoMs, carica],
+    [fase, snapshot, segnale, adesso, fallito, ultimoMs, daCache, carica],
   );
 
   return <Ctx value={valore}>{children}</Ctx>;

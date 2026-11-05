@@ -14,6 +14,7 @@
 6. [`cassa`](#6-cassa)
 7. [`partite` e `schedine` — Schedine Live e Confronto Giocate](#7-partite-e-schedine--schedine-live-e-confronto-giocate)
 8. [`statistiche`](#8-statistiche)
+   - [`profili`](#8bis-profili--il-mio-andamento-sezione-opzionale) (opzionale)
 9. [`coppa`](#9-coppa)
 10. [`regole` — Regolamento](#10-regole--regolamento)
 11. [Mappa scheda → sezioni (copertura)](#11-mappa-scheda--sezioni-copertura)
@@ -90,7 +91,7 @@ snapshot
   "giocatori": ["DARIO", "MARIO", "PAOLO", "SIRACUSA"]
 }
 ```
-*(le sezioni `classifica`, `cassa`, `partite`, `schedine`, `statistiche`, `coppa`, `regole` sono omesse: seguono nei paragrafi successivi)*
+*(più la sezione opzionale `profili`, §8bis; le sezioni `classifica`, `cassa`, `partite`, `schedine`, `statistiche`, `coppa`, `regole` sono omesse: seguono nei paragrafi successivi)*
 
 ---
 
@@ -424,6 +425,40 @@ Ordine: giornata più recente per prima, poi nome (`statistiche.py:191`). Una sc
 
 ---
 
+## 8bis. `profili` — Il mio andamento (sezione opzionale)
+
+Scheda **Il mio andamento**. Radice dello snapshot, **ultima chiave**. Opzionale: il sito la tratta come assente se manca. Aggiungerla non cambia `versione_schema` (§1). Un elemento per giocatore **attivo**, **nello stesso ordine di `classifica.giocatori`** (i ritirati non hanno profilo). Solo numeri aggregati, mai righe: ~20-25 KB grezzi / ~2,5 KB gzip, circa fissi dopo poche giornate.
+
+**Nessun conto parallelo**: la posizione usa lo stesso `_ranking_sportivo` della Classifica, `pronostici` è identico a `statistiche.giocatori`, `giornata_*` vengono da `classifica.giocatori[].punti_per_giornata`. Conta solo `vinta`/`persa`: `da_verificare`, `in_corso`, `rinviata`, `annullata`, `da_giocare` non contano né come vinte né come perse (come `statistiche`).
+
+| Campo | Tipo | Obbl. / null | Significato |
+|---|---|---|---|
+| `nome` | string | obbl. | Come in `classifica.giocatori`. |
+| `posizioni` | array&lt;int&gt; | obbl. | Posizione in classifica **dopo** ogni giornata: indice 0 = Giornata 1, stessa lunghezza di `classifica.giocatori[].punti_per_giornata`. Ranking sportivo (§5.2) con punti cumulati e pronostici vinti fino a quella giornata inclusa; l'ultimo elemento coincide con `classifica.giocatori[].posizione`. Solo fra gli attivi. |
+| `giornata_migliore` | `{giornata, punti}` \| null | null se nessuna cella con punti | Il punteggio più alto in una giornata; a parità la **prima** giornata. |
+| `giornata_peggiore` | `{giornata, punti}` \| null | null se nessuna cella, **oppure se è uguale alla migliore** (tutte le giornate pari) | Il punteggio più basso; una cella vuota (`null`) non è uno 0. A parità la prima. |
+| `pronostici` | `{vinte, totali, win_rate}` | obbl. | Uguale a `statistiche.giocatori`: `win_rate` (1 decimale) è `null` se `totali` = 0. |
+| `per_tipologia` | array&lt;`{tipologia, vinte, totali, win_rate}`&gt; | obbl. | **Sempre 4 voci**, ordine fisso `combo`, `fisse`, `doppie_chance`, `variabili` (anche con `totali: 0`, `win_rate: null`). |
+| `per_pronostico` | array&lt;`{gruppo, vinte, totali, win_rate}`&gt; | obbl. | Solo i gruppi con `totali` > 0, in ordine fisso. `gruppo`: `1`, `X`, `2`, `1X`, `X2`, `12`, `over` e `under` (qualunque soglia), `goal`, `nogoal`, `pari_dispari`, `combinato` (qualunque pronostico con «+»), `altro`. I pronostici annullati non contano. |
+| `schedine` | `{giocate, vinte, vincite, versato_cassa}` | obbl. | `giocate` = schedine presenti in Giocate; `vinte` = schedine chiuse secondo Cassa (righe «NOME chiude la schedina!»); `vincite` = somma della `vincita_potenziale` di quelle schedine; `versato_cassa` = somma delle «Entrate» di quelle righe di Cassa (importi già arrotondati a mano dagli admin, vedi CLAUDE.md). |
+| `squadre_migliori` | array&lt;`{squadra, vinte, totali, win_rate}`&gt; | obbl. (può essere `[]`) | Fino a 3 squadre (nome ufficiale) su cui il giocatore ha puntato (`squadra_scelta`: solo segni 1, 1X, 2, X2, anche nelle combo) con **almeno 3 pronostici giocati** e almeno una vinta, dal win rate più alto (poi più pronostici, poi nome). Soglia in `MIN_PRONOSTICI_SQUADRA`: sotto, il campione non è solido e la lista resta vuota (a inizio stagione è normale). |
+| `squadre_peggiori` | idem | obbl. (può essere `[]`) | Fino a 3, win rate più basso, almeno una persa, **mai una squadra già fra le migliori**. |
+
+```json
+{ "nome": "PAOLO", "posizioni": [1, 1, 2],
+  "giornata_migliore": { "giornata": 1, "punti": 40 }, "giornata_peggiore": { "giornata": 3, "punti": 17 },
+  "pronostici": { "vinte": 37, "totali": 50, "win_rate": 74.0 },
+  "per_tipologia": [{ "tipologia": "combo", "vinte": 4, "totali": 5, "win_rate": 80.0 }, "..."],
+  "per_pronostico": [{ "gruppo": "1", "vinte": 11, "totali": 12, "win_rate": 91.7 }, "..."],
+  "schedine": { "giocate": 5, "vinte": 1, "vincite": 855.7, "versato_cassa": 430.0 },
+  "squadre_migliori": [{ "squadra": "AS Roma", "vinte": 4, "totali": 4, "win_rate": 100.0 }],
+  "squadre_peggiori": [] }
+```
+
+Funzione: `profili_giocatori()` in `statistiche.py`; test in `tests/test_profili.py`.
+
+---
+
 ## 9. `coppa`
 
 Scheda **Coppa**: tabellone a 16 su 4 turni (ottavi alla 35ª, quarti 36ª, semifinali 37ª, finale 38ª).
@@ -640,6 +675,7 @@ Per sezione (compatto → gzip):
 | `cassa` | 3,7 KB | 0,8 KB |
 | `coppa` | 1,9 KB | 0,4 KB |
 | `regole` | 0,6 KB | 0,3 KB |
+| `profili` (aggiunta dopo, sezione opzionale §8bis) | ~21 KB | ~2,4 KB |
 
 Letture:
 

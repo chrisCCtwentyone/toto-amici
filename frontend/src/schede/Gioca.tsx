@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Card, Pulsante, Scheletro, StatoVuoto } from "../componenti";
-import { caricaGiornataAperta, ErroreHttp, ErroreInvio, inviaSchedina } from "../lib/api";
+import { caricaGiornataAperta, ErroreHttp, ErroreInvio, inviaSchedina, riprendiSchedina } from "../lib/api";
 import { formattaEuro } from "../lib/format";
 import { erroriSchedina, type GiornataAperta } from "../../worker/schedina";
 import CartaPartita from "./gioca/CartaPartita";
 import Consegne from "./gioca/Consegne";
 import Contatori from "./gioca/Contatori";
 import Riepilogo from "./gioca/Riepilogo";
-import { righeDaScelte, sceltaDi, type Scelte } from "./gioca/stato";
+import { righeDaScelte, sceltaDi, scelteDaRighe, type Scelte } from "./gioca/stato";
 import { contoAllaRovescia, testoConsegna, testoScadenza } from "./gioca/tempo";
 import { parseVincita } from "./gioca/vincita";
 
@@ -106,6 +106,31 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
     }
   };
 
+  const [riprendendo, setRiprendendo] = useState(false);
+  const [esitoRiprendi, setEsitoRiprendi] = useState("");
+  const riprendi = async () => {
+    if (riprendendo) return;
+    if (Object.keys(scelte).length > 0 && !window.confirm("Il modulo ha già dei pronostici: sostituirli con la schedina che hai consegnato?")) return;
+    setRiprendendo(true);
+    setEsitoRiprendi("");
+    try {
+      const c = await riprendiSchedina(giocatore, password);
+      setScelte(scelteDaRighe(c.righe));
+      setVincitaTesto(String(c.vincita).replace(".", ","));
+      setEsitoRiprendi("Ho ripreso la tua schedina consegnata: controllala e, se la cambi, rimandala.");
+    } catch (e) {
+      const stato = e instanceof ErroreInvio ? e.stato : 0;
+      setEsitoRiprendi(
+        stato === 404 ? "Non hai ancora consegnato nessuna schedina per questa giornata."
+        : stato === 403 ? (e as ErroreInvio).message
+        : stato === 429 ? "Troppi tentativi con la password sbagliata: riprova fra 15 minuti."
+        : e instanceof ErroreInvio ? e.message : "Qualcosa non ha funzionato: riprova fra poco.",
+      );
+    } finally {
+      setRiprendendo(false);
+    }
+  };
+
   // Svuota solo la bozza su questo telefono: una schedina gia' consegnata resta valida finche' non se ne invia un'altra.
   const vuota = Object.keys(scelte).length === 0 && vincitaTesto === "";
   const azzera = () => {
@@ -130,7 +155,7 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
           Componi la tua schedina: gli altri giocatori la vedono solo dopo la scadenza (gli admin possono controllarla prima). Puoi correggerla e rimandarla fino ad allora: vale l'ultima.
         </p>
         <p className="mt-3 border-l-[6px] border-l-avviso-bordo bg-avviso-fondo px-3 py-2 text-ink">
-          Questa è una prova: per i punti conta ancora la bolletta pubblicata nel gruppo.
+          Alla scadenza la schedina viene registrata per la classifica. Se è diversa dalla bolletta vera, vale la bolletta.
         </p>
       </Card>
 
@@ -195,9 +220,22 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
                   : `Letto: ${formattaEuro(vincita)}`}
             </p>
 
+            {/* Campo utente per iCloud Keychain / Google Password Manager: senza, non trovano a chi legare la password.
+                Fuori schermo ma non display:none (i gestori lo ignorerebbero); fuori da tabulazione e lettori di schermo. */}
+            <input
+              type="text"
+              name="username"
+              autoComplete="username"
+              value={giocatore}
+              readOnly
+              tabIndex={-1}
+              aria-hidden="true"
+              className="sr-only"
+            />
             <label htmlFor="gioca-password" className="mb-1 mt-4 block font-semibold text-ink">Password</label>
             <input
               id="gioca-password"
+              name="password"
               type="password"
               autoComplete="current-password"
               autoCapitalize="none"
@@ -209,6 +247,10 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
               className="min-h-11 w-full rounded-diretta border-2 border-linea bg-superficie-2 px-3 text-ink"
             />
             <p id="gioca-password-aiuto" className="mt-1 text-sm text-ink-2">La password te la dà un admin.</p>
+            <Pulsante onClick={() => void riprendi()} disabled={riprendendo || giocatore === "" || password.trim() === ""} className="mt-3 w-full sm:w-auto">
+              {riprendendo ? "Controllo…" : "Riprendi la mia schedina"}
+            </Pulsante>
+            <p role="status" className="mt-2 text-sm text-ink-2">{esitoRiprendi}</p>
           </Card>
 
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -223,7 +265,7 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
   );
 }
 
-/** Scheda «Gioca»: la schedina si compone sul sito (prova). Il Worker e' l'unico a decidere se vale. */
+/** Scheda «Gioca»: la schedina si compone sul sito; alla scadenza il bot la scrive nel foglio. Il Worker e' l'unico a decidere se e' in tempo. */
 export default function Gioca() {
   const [aperta, setAperta] = useState<GiornataAperta | null>(null);
   const [problema, setProblema] = useState<"assente" | "errore" | null>(null);

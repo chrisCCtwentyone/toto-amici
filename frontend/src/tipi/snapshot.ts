@@ -144,6 +144,42 @@ export interface Statistiche {
   ritirati: StatGiocatore[];
 }
 
+/** §8bis — sezione opzionale `profili`: assente se il bot non e' ancora aggiornato. */
+export type GruppoPronostico =
+  | "1" | "X" | "2" | "1X" | "X2" | "12" | "over" | "under" | "goal" | "nogoal" | "pari_dispari" | "combinato" | "altro";
+export interface Tasso {
+  vinte: number;
+  totali: number;
+  /** percentuale 0-100 a 1 decimale, null se totali = 0 */
+  win_rate: number | null;
+}
+export interface TassoTipologia extends Tasso {
+  tipologia: Tipologia;
+}
+export interface TassoGruppo extends Tasso {
+  gruppo: GruppoPronostico;
+}
+export interface TassoSquadra extends Tasso {
+  squadra: string;
+}
+export interface GiornataProfilo {
+  giornata: number;
+  punti: number;
+}
+export interface ProfiloGiocatore {
+  nome: string;
+  /** posizione in classifica dopo ogni giornata (indice 0 = Giornata 1) */
+  posizioni: number[];
+  giornata_migliore: GiornataProfilo | null;
+  giornata_peggiore: GiornataProfilo | null;
+  pronostici: Tasso;
+  per_tipologia: TassoTipologia[];
+  per_pronostico: TassoGruppo[];
+  schedine: { giocate: number; vinte: number; vincite: number; versato_cassa: number };
+  squadre_migliori: TassoSquadra[];
+  squadre_peggiori: TassoSquadra[];
+}
+
 /** §9 */
 export interface VoceCoppa {
   posizione: number;
@@ -203,6 +239,8 @@ export interface Snapshot {
   statistiche: Statistiche;
   coppa: Coppa;
   regole: Regole;
+  /** §8bis — opzionale */
+  profili?: ProfiloGiocatore[];
 }
 
 /** Risposta del Worker GET /api/live?giornata=N (non fa parte dello snapshot, Fase 3). */

@@ -15,6 +15,11 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <!-- Tema scelto dall'utente, applicato prima del primo paint. File a parte: la CSP vieta gli script inline. -->
     <script src="/tema.js"></script>
+    <!-- Partenza anticipata: stessa URL e stesse credenziali (same-origin) della fetch in src/lib/api.ts, cosi' il browser riusa la risposta. -->
+    <link rel="preload" href="/api/segnale" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="/api/snapshot" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="/font/saira-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/font/saira-extra-condensed-800-latin.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
     <div id="root"></div>

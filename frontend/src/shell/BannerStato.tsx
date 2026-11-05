@@ -9,14 +9,16 @@ import { Pulsante } from "../componenti";
  *  3. ultimo aggiornamento fallito: si mostrano gli ultimi dati buoni.
  */
 export default function BannerStato() {
-  const { fase, vecchiaia, segnale, aggiornamentoFallito, ricarica } = useDati();
+  const { fase, vecchiaia, segnale, aggiornamentoFallito, daCache, ricarica } = useDati();
+  // Con i dati della visita precedente a schermo, mentre arriva il fresco non c'e' niente da segnalare.
+  const inArrivo = daCache && !aggiornamentoFallito;
   if (fase !== "pronto") return null;
 
   let testo: string | null = null;
   if (vecchiaia?.vecchio) {
     const quanto = Number.isFinite(vecchiaia.minuti) ? ` da ${formattaDurata(vecchiaia.minuti)}` : "";
     testo = `Il sito non riceve aggiornamenti${quanto} (esclusa la pausa notturna): i dati qui sotto potrebbero essere vecchi.`;
-  } else if (!segnale) {
+  } else if (!segnale && !inArrivo) {
     testo = "Non riesco a verificare quanto siano aggiornati i dati: potrebbero essere vecchi.";
   } else if (aggiornamentoFallito) {
     testo = "Non riesco ad aggiornare i dati in questo momento: vedi l'ultima versione ricevuta.";

@@ -165,6 +165,19 @@ SCHEMA = {
         }),
         "campione": VOCE_COPPA,
     },
+    "profili": Array({
+        "nome": "str", "posizioni": Array("int"),
+        "giornata_migliore": Nullable({"giornata": "int", "punti": "int"}),
+        "giornata_peggiore": Nullable({"giornata": "int", "punti": "int"}),
+        "pronostici": {"vinte": "int", "totali": "int", "win_rate": Nullable("num")},
+        "per_tipologia": Array({"tipologia": TIPOLOGIE, "vinte": "int", "totali": "int", "win_rate": Nullable("num")}),
+        "per_pronostico": Array({"gruppo": Enum("1", "X", "2", "1X", "X2", "12", "over", "under", "goal", "nogoal",
+                                                "pari_dispari", "combinato", "altro"),
+                                 "vinte": "int", "totali": "int", "win_rate": Nullable("num")}),
+        "schedine": {"giocate": "int", "vinte": "int", "vincite": "num", "versato_cassa": "num"},
+        "squadre_migliori": Array({"squadra": "str", "vinte": "int", "totali": "int", "win_rate": "num"}),
+        "squadre_peggiori": Array({"squadra": "str", "vinte": "int", "totali": "int", "win_rate": "num"}),
+    }),
     "regole": {
         "costo_giornata": "num", "quota_partecipazione": "num", "scadenza_quota_giornata": "int",
         "quota_cassa_su_vincita": "num", "minuti_pubblicazione_prima_partita": "int", "soglia_quota_doppia": "num",
@@ -254,7 +267,7 @@ class TestSchema:
 
     def test_chiavi_della_radice_e_ordine(self, snap_base):
         assert list(snap_base) == ["versione_schema", "generato_il", "stagione", "giornata_corrente", "giocatori",
-                                   "classifica", "cassa", "partite", "schedine", "statistiche", "coppa", "regole"]
+                                   "classifica", "cassa", "partite", "schedine", "statistiche", "coppa", "regole", "profili"]
 
     def test_giocate_con_la_sola_intestazione_e_valido(self):
         # Inizio stagione, dopo archivia_stagione: nessuna giocata. Lo snapshot e' valido e dice "niente".

@@ -95,6 +95,7 @@ export default function Consegne({ aperta, versione, chiusa, onChiusa }: Props) 
                       <span>{r.partita}</span>
                       <span className="flex-none font-bold">
                         {etichettaPronostico(r.pronostico)}
+                        {typeof r.quota === "number" && <span className="tabulare font-normal text-ink-2"> @ {String(r.quota).replace(".", ",")}</span>}
                         {r.quota_alta && <> <Stella /></>}
                       </span>
                     </li>

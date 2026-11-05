@@ -14,3 +14,13 @@ export function parseVincita(testo: string): number | null {
   else return null;
   return Number(numero);
 }
+
+/**
+ * Quota scritta a mano: «3,75» o «3.75». Una quota e' sempre sotto 1000, quindi il punto e' SEMPRE
+ * il decimale (non le migliaia, a differenza della vincita). null = non si capisce; l'intervallo lo
+ * controlla erroriSchedina.
+ */
+export function parseQuota(testo: string): number | null {
+  const t = testo.replace(/\s/g, "").replace(",", ".");
+  return /^\d{1,4}(\.\d{1,2})?$/.test(t) ? Number(t) : null;
+}

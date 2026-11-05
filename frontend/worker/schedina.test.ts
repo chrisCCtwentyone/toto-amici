@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  conteggio, erroriSchedina, etichettaPronostico, improntaPassword, leggiInvio, normalizzaPassword, tipoDi,
+  conteggio, erroriSchedina, etichettaPronostico, improntaPassword, leggiInvio, normalizzaPassword, quotaValida, tipoDi,
   type GiornataAperta, type Riga,
 } from "./schedina";
 
@@ -14,7 +14,7 @@ const aperta: GiornataAperta = {
 // 1 Combo, 4 Fisse, 2 Doppie Chance, 3 Variabili: una per partita.
 const PRONOSTICI = ["1+OVER_2.5", "1", "X", "2", "1", "1X", "X2", "GOAL", "PARI", "UNDER_2.5"];
 const righe = (pronostici = PRONOSTICI): Riga[] =>
-  pronostici.map((p, i) => ({ partita_id: 100 + i, pronostico: p, quota_alta: false }));
+  pronostici.map((p, i) => ({ partita_id: 100 + i, pronostico: p, quota: 1.8, quota_alta: false }));
 const schedina = (r = righe()) => ({ giocatore: "DAVIDE", giornata: 11, righe: r, vincita: 150.5 });
 
 describe("tipoDi", () => {
@@ -58,6 +58,33 @@ describe("erroriSchedina", () => {
       "C'e' una partita che non e' di questa giornata.",
       "Scrivi la vincita potenziale della tua bolletta.",
     ]));
+  });
+});
+
+describe("quote", () => {
+  it("valide: da 1,01 a 1000, 2 decimali", () => {
+    for (const q of [1.01, 1.8, 3.5, 12.25, 1000]) expect(quotaValida(q)).toBe(true);
+  });
+  it("non valide", () => {
+    for (const q of [NaN, Infinity, 1, 1.005, 3.755, 0, -2, 1000.01, "3.5", null, undefined]) expect(quotaValida(q)).toBe(false);
+  });
+  it("erroriSchedina nomina la partita senza quota valida", () => {
+    const r = righe();
+    r[3] = { ...r[3]!, quota: NaN };
+    r[4] = { ...r[4]!, quota: 2.555 };
+    const errori = erroriSchedina(schedina(r), aperta).join(" ");
+    expect(errori).toContain(`Scrivi la quota di ${aperta.partite[3]!.casa}-${aperta.partite[3]!.ospite}`);
+    expect(errori).toContain(`Scrivi la quota di ${aperta.partite[4]!.casa}-${aperta.partite[4]!.ospite}`);
+  });
+  it("leggiInvio ricalcola quota_alta dalla quota e ignora quello del client", () => {
+    const corpo = { ...schedina(), password: "a", righe: [
+      { partita_id: 1, pronostico: "1", quota: 3.5, quota_alta: false },
+      { partita_id: 2, pronostico: "X", quota: 3.49, quota_alta: true },
+      { partita_id: 3, pronostico: "2", quota_alta: true },
+    ] };
+    const r = leggiInvio(corpo)!.schedina.righe;
+    expect(r.map((x) => x.quota_alta)).toEqual([true, false, false]);
+    expect(Number.isNaN(r[2]!.quota)).toBe(true);
   });
 });
 

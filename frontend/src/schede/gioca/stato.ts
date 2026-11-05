@@ -1,5 +1,6 @@
 /** Stato delle carte (una per partita) -> righe della schedina. Logica pura, provata in stato.test.ts. */
-import { FISSE, VARIABILI_COMBO, type PartitaAperta, type Riga } from "../../../worker/schedina";
+import { parseQuota } from "./vincita";
+import { DOPPIE, FISSE, SOGLIA_QUOTA_ALTA, VARIABILI, VARIABILI_COMBO, type PartitaAperta, type Riga } from "../../../worker/schedina";
 
 export interface Scelta {
   /** acceso: la carta chiede una fissa e una variabile da Combo */
@@ -8,13 +9,13 @@ export interface Scelta {
   semplice: string | null;
   fissa: string | null;
   extra: string | null;
-  /** «quota ≥ 3,50» */
-  quota: boolean;
+  /** quota della bolletta come la scrive il giocatore («3,75»); vuota = non ancora scritta */
+  quota: string;
 }
 export type Scelte = Record<number, Scelta>;
 export type Gruppo = "semplice" | "fissa" | "extra";
 
-export const SCELTA_VUOTA: Scelta = { combo: false, semplice: null, fissa: null, extra: null, quota: false };
+export const SCELTA_VUOTA: Scelta = { combo: false, semplice: null, fissa: null, extra: null, quota: "" };
 
 export const sceltaDi = (scelte: Scelte, id: number): Scelta => scelte[id] ?? SCELTA_VUOTA;
 
@@ -42,13 +43,33 @@ export function impostaCombo(c: Scelta, acceso: boolean): Scelta {
   };
 }
 
-/** Righe da inviare, in ordine di partita. Le carte incomplete restano fuori: ci pensa erroriSchedina a segnalarle. */
+/** Righe da inviare, in ordine di partita. Le carte senza pronostico restano fuori: ci pensa erroriSchedina a segnalarle. */
 export function righeDaScelte(partite: readonly PartitaAperta[], scelte: Scelte): Riga[] {
   const righe: Riga[] = [];
   for (const p of partite) {
     const c = sceltaDi(scelte, p.id);
     const pronostico = pronosticoDi(c);
-    if (pronostico) righe.push({ partita_id: p.id, pronostico, quota_alta: c.quota });
+    if (!pronostico) continue;
+    // quota mancante/illeggibile = NaN: la riga resta e erroriSchedina chiede la quota di quella partita
+    const quota = parseQuota(c.quota) ?? NaN;
+    righe.push({ partita_id: p.id, pronostico, quota, quota_alta: quota >= SOGLIA_QUOTA_ALTA });
   }
   return righe;
+}
+
+const IN = (lista: readonly string[], v: string) => lista.includes(v);
+
+/** Inverso di righeDaScelte (per «Riprendi la mia schedina»). Un pronostico sconosciuto non diventa una scelta: la carta resta vuota. */
+export function scelteDaRighe(righe: readonly (Pick<Riga, "partita_id" | "pronostico"> & { quota?: number })[]): Scelte {
+  const scelte: Scelte = {};
+  for (const r of righe) {
+    const quota = typeof r.quota === "number" ? String(r.quota).replace(".", ",") : "";
+    const [fissa = "", extra, resto] = r.pronostico.split("+");
+    if (extra !== undefined && resto === undefined && IN(FISSE, fissa) && IN(VARIABILI_COMBO, extra)) {
+      scelte[r.partita_id] = { ...SCELTA_VUOTA, combo: true, fissa, extra, quota };
+    } else if (extra === undefined && (IN(FISSE, fissa) || IN(DOPPIE, fissa) || IN(VARIABILI, fissa))) {
+      scelte[r.partita_id] = { ...SCELTA_VUOTA, semplice: fissa, quota };
+    }
+  }
+  return scelte;
 }

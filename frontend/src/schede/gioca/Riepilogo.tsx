@@ -58,6 +58,7 @@ export default function Riepilogo({ aperta, schedina, errori, inviando, erroreIn
               <span>{p.casa} – {p.ospite}</span>
               <span className="flex-none text-right font-bold">
                 {r ? etichettaPronostico(r.pronostico) : <span className="text-persa">Manca</span>}
+                {r && Number.isFinite(r.quota) && <span className="tabulare font-normal text-ink-2"> @ {String(r.quota).replace(".", ",")}</span>}
                 {r?.quota_alta && <> <Stella /></>}
               </span>
             </li>
