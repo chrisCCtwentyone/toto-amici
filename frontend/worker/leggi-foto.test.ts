@@ -27,8 +27,9 @@ const chiama = (env: never, o: { giocatore?: string; password?: string; corpo?: 
   worker.fetch(
     new Request("https://x.test/api/leggi-foto", {
       method: "POST",
-      headers: { "content-type": "text/plain", "cf-connecting-ip": `10.1.0.${++n}`, "x-giocatore": o.giocatore ?? "ANNA", "x-password": o.password ?? "pippo-1" },
-      body: o.corpo ?? FOTO,
+      headers: { "content-type": "text/plain", "cf-connecting-ip": `10.1.0.${++n}`, "x-giocatore": o.giocatore ?? "ANNA" },
+      // la password e' la prima riga del corpo, mai un'intestazione
+      body: `${o.password ?? "pippo-1"}\n${o.corpo ?? FOTO}`,
     }),
     env, {} as never,
   );
@@ -106,10 +107,11 @@ describe("POST /api/leggi-foto", () => {
     const b = await chiama(await ambiente(), { giocatore: "ELIA" });
     expect(JSON.stringify(await b.json())).toContain("sovraccarica");
   });
-  it("nessuna riga valida da nessun modello: 422 (lettura vuota non e' mai una schedina vuota)", async () => {
-    stubFetch(...MODELLI_GEMINI.map(() => ok(risposta({ vincita_potenziale: "", righe: [] }))));
+  it("nessuna riga valida: 422 subito, senza consumare la quota degli altri modelli", async () => {
+    const chiamate = stubFetch(...MODELLI_GEMINI.map(() => ok(risposta({ vincita_potenziale: "", righe: [] }))));
     const r = await chiama(await ambiente(), { giocatore: "DARIO" });
     expect(r.status).toBe(422);
+    expect(chiamate.mock.calls.length).toBe(1);
     expect(JSON.stringify(await r.json())).toContain("compila a mano");
   });
   it("limite letture: la sesta e' 429", async () => {

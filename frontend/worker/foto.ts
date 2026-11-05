@@ -146,6 +146,9 @@ export async function leggiConGemini(base64: string, aperta: GiornataAperta, chi
       if (lettura && lettura.righe.length > 0) return { ok: true, lettura, modello };
       ultima429 = false;
       ultimaVuota = lettura !== null; // risposta leggibile ma senza righe valide: la foto non e' leggibile
+      // Gli altri modelli leggerebbero la stessa foto: fermarsi qui risparmia la quota gratuita,
+      // condivisa con il bot se la chiave e' la stessa (verifica del 05/11/2026, problema 22).
+      if (ultimaVuota) break;
     } catch {
       ultima429 = false; // timeout o rete: sovraccarico
       ultimaVuota = false;

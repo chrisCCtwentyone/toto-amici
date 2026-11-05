@@ -109,9 +109,9 @@ export async function leggiFoto(giocatore: string, password: string, base64: str
         "content-type": "text/plain",
         accept: "application/json",
         "x-giocatore": encodeURIComponent(giocatore),
-        "x-password": encodeURIComponent(normalizzaPassword(password)),
       },
-      body: base64,
+      // la password nel corpo, mai in un'intestazione (i log possono registrare le intestazioni)
+      body: `${normalizzaPassword(password).replace(/[\r\n]/g, "")}\n${base64}`,
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;

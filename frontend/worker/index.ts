@@ -153,11 +153,19 @@ const decodifica = (v: string | null) => {
   }
 };
 
-/** «Compila dalla foto»: corpo = base64 del JPEG (text/plain, mai JSON.parse), nome e password nelle intestazioni. */
+/**
+ * «Compila dalla foto»: corpo text/plain = password, a capo, base64 del JPEG (mai JSON.parse: 10 ms di CPU).
+ * Il nome sta nell'intestazione x-giocatore; la password MAI in un'intestazione, che i log del Worker
+ * potrebbero registrare (verifica di conformita' del 05/11/2026, problema 24).
+ */
 async function leggiFoto(request: Request, env: Env): Promise<Response> {
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_FOTO + 100) return errore(413, "La foto è troppo grande.");
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_FOTO + 200) return errore(413, "La foto è troppo grande.");
   const giocatore = decodifica(request.headers.get("x-giocatore"));
-  const password = decodifica(request.headers.get("x-password"));
+  const corpo = await request.text();
+  if (corpo.length > MAX_FOTO + 200) return errore(413, "La foto è troppo grande.");
+  const aCapo = corpo.indexOf("\n");
+  const password = aCapo > 0 ? corpo.slice(0, aCapo) : "";
+  const testo = aCapo > 0 ? corpo.slice(aCapo + 1) : "";
   if (!giocatore || !password || password.length > 100) return errore(400, "Dati non validi.");
   const aperta = await leggiAperta(env);
   if (!aperta) return errore(503, "La giornata non e' ancora disponibile: riprova fra qualche minuto.");
@@ -168,7 +176,6 @@ async function leggiFoto(request: Request, env: Env): Promise<Response> {
   if (rifiuto) return rifiuto;
   if (!env.GEMINI_API_KEY) return errore(503, "Lettura dalla foto non attiva: compila a mano.");
 
-  const testo = await request.text();
   if (testo.length > MAX_FOTO) return errore(413, "La foto è troppo grande.");
   if (!BASE64.test(testo)) return errore(400, "La foto non è valida.");
 

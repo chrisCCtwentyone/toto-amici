@@ -325,6 +325,10 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
                 ? "Sto leggendo la bolletta… può volerci fino a un minuto."
                 : esitoFoto || (giocatore === "" || password.trim() === "" ? "Per compilare dalla foto scegli il tuo nome e scrivi la password." : "Scegli la foto o lo screenshot della bolletta: poi controlli tu.")}
             </p>
+            <p className="mt-1 text-sm text-ink-2">
+              La foto viene letta da Gemini, l'intelligenza artificiale di Google, e non viene salvata. Prima di sceglierla
+              ritaglia o copri saldo, nome utente e codice della bolletta: servono solo partite, pronostici, quote e vincita.
+            </p>
           </Card>
 
           <div className="flex flex-col gap-3 sm:flex-row">
