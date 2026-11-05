@@ -1,4 +1,5 @@
 import { consumaBudget, riduciPartite, validaGiornata } from "./live";
+import { leggiConGemini } from "./foto";
 import { svegliaBot } from "./sveglia";
 import {
   erroriSchedina, improntaPassword, leggiInvio, normalizzaPassword, type Consegna, type GiornataAperta,
@@ -9,6 +10,8 @@ interface Env {
   ASSETS: Fetcher;
   /** secret: wrangler secret put FOOTBALL_DATA_KEY (mai nel browser, mai nel repo) */
   FOOTBALL_DATA_KEY?: string;
+  /** secret: wrangler secret put GEMINI_API_KEY (lettura della bolletta dalla foto). Senza, la funzione e' spenta. */
+  GEMINI_API_KEY?: string;
 }
 
 const JSON_HDR = "application/json; charset=utf-8";
@@ -136,6 +139,53 @@ async function miaSchedina(request: Request, env: Env): Promise<Response> {
   return risposta(consegna, NO_STORE);
 }
 
+const MAX_FOTO = 1_500_000; // caratteri di base64 (~1,1 MB di JPEG): il client ridimensiona a 1600 px
+const MAX_LETTURE = 5;
+// ponytail: contatore per isolate e in memoria, non globale (un nuovo isolate riparte da zero): serve a
+// frenare l'uso normale, non un abuso. Tetto globale vero: binding Rate Limiting o Durable Object.
+const letture = new Map<string, number>();
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const decodifica = (v: string | null) => {
+  try {
+    return decodeURIComponent(v ?? "");
+  } catch {
+    return "";
+  }
+};
+
+/** «Compila dalla foto»: corpo = base64 del JPEG (text/plain, mai JSON.parse), nome e password nelle intestazioni. */
+async function leggiFoto(request: Request, env: Env): Promise<Response> {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_FOTO + 100) return errore(413, "La foto è troppo grande.");
+  const giocatore = decodifica(request.headers.get("x-giocatore"));
+  const password = decodifica(request.headers.get("x-password"));
+  if (!giocatore || !password || password.length > 100) return errore(400, "Dati non validi.");
+  const aperta = await leggiAperta(env);
+  if (!aperta) return errore(503, "La giornata non e' ancora disponibile: riprova fra qualche minuto.");
+  const ora = Date.now();
+  if (scaduta(aperta, ora)) return errore(409, `Tempo scaduto: le schedine della Giornata ${aperta.giornata} sono chiuse.`);
+  if (!aperta.giocatori.includes(giocatore)) return errore(400, "Dati non validi.");
+  const rifiuto = await controllaPassword(request, env, giocatore, password, ora);
+  if (rifiuto) return rifiuto;
+  if (!env.GEMINI_API_KEY) return errore(503, "Lettura dalla foto non attiva: compila a mano.");
+
+  const testo = await request.text();
+  if (testo.length > MAX_FOTO) return errore(413, "La foto è troppo grande.");
+  if (!BASE64.test(testo)) return errore(400, "La foto non è valida.");
+
+  const chiaveLetture = `${aperta.giornata}|${giocatore}`;
+  const usate = letture.get(chiaveLetture) ?? 0;
+  if (usate >= MAX_LETTURE) return errore(429, "Hai già usato tutte le letture: compila a mano.");
+  letture.set(chiaveLetture, usate + 1);
+
+  const esito = await leggiConGemini(testo, aperta, env.GEMINI_API_KEY);
+  if (!esito.ok) {
+    if (esito.vuota) return errore(422, "Non riesco a leggere la bolletta da questa foto: prova con uno screenshot più nitido o compila a mano.");
+    return errore(503, esito.quota ? "Quota dell'IA esaurita: compila a mano." : "IA sovraccarica: compila a mano.");
+  }
+  const { righe, vincita, non_riconosciute } = esito.lettura;
+  return risposta(JSON.stringify({ righe, vincita, non_riconosciute, modello: esito.modello }), NO_STORE);
+}
+
 async function riceviSchedina(request: Request, env: Env): Promise<Response> {
   const dati = await leggiCorpoJson(request);
   if (dati instanceof Response) return dati;
@@ -252,6 +302,13 @@ export default {
         return risposta(JSON.stringify({ errore: "metodo non ammesso" }), { allow: "POST" }, 405);
       }
       return riceviSchedina(request, env);
+    }
+
+    if (url.pathname === "/api/leggi-foto") {
+      if (request.method !== "POST") {
+        return risposta(JSON.stringify({ errore: "metodo non ammesso" }), { allow: "POST" }, 405);
+      }
+      return leggiFoto(request, env);
     }
 
     if (url.pathname === "/api/mia-schedina") {

@@ -7,6 +7,10 @@
  *   ?devEta=300        il segnale risulta di 300 minuti fa (per vedere l'avviso "dati vecchi")
  *   ?devSegnale=assente   /api/segnale risponde 404
  *   ?devSnapshot=errore   /api/snapshot risponde 500
+ *   ?devFoto=errore       /api/leggi-foto risponde 422 (bolletta illeggibile)
+ *
+ * Scheda «Gioca»: giornata aperta finta (10 partite, id 1-10, scadenza fra 5 ore), nessuna consegna,
+ * e «Compila dalla foto» che dopo ~1,5 s restituisce righe plausibili (9 su 10: la decima resta da scrivere).
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -50,6 +54,30 @@ export function apiFinte(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? "/", "http://localhost");
         if (!url.pathname.startsWith("/api/")) return next();
+
+        if (url.pathname === "/api/giornata-aperta") {
+          const sc = new Date(Date.now() + 5 * 3600_000).toISOString();
+          const squadre = ["Milan-Como", "Inter-Lecce", "Roma-Genoa", "Juventus-Torino", "Napoli-Parma", "Lazio-Verona", "Atalanta-Cagliari", "Fiorentina-Bologna", "Udinese-Sassuolo", "Pisa-Cremonese"];
+          return json(res, {
+            giornata: 12, scadenza_il: sc, giocatori: ["PAOLO", "VILLARI", "GIOVANNI"],
+            partite: squadre.map((n, i) => ({ id: i + 1, casa: n.split("-")[0], ospite: n.split("-")[1], inizio_il: sc })),
+          });
+        }
+        if (url.pathname === "/api/consegne") return json(res, { giornata: 12, chiusa: false, consegnate: [] });
+        if (url.pathname === "/api/leggi-foto" && req.method === "POST") {
+          req.resume();
+          const errore = String(req.headers.referer ?? "").includes("devFoto=errore");
+          setTimeout(() => {
+            if (errore) return json(res, { errore: "Non riesco a leggere la bolletta da questa foto: prova con uno screenshot più nitido o compila a mano." }, 422);
+            const pron = ["1", "X2", "OVER_2.5", "GOAL", "2", "1+OVER_2.5", "PARI", "12", "NOGOAL"];
+            const quote = [1.65, 1.4, 1.85, 1.7, 3.75, 3.5, 1.9, 1.25, 2.1];
+            json(res, {
+              righe: pron.map((p, i) => ({ partita_id: i + 1, pronostico: p, quota: quote[i] })),
+              vincita: 1674.56, non_riconosciute: ["Pisa-Cremonese: quota non valida (1,0)"], modello: "finto",
+            });
+          }, 1500);
+          return;
+        }
 
         if (!existsSync(FILE)) {
           return json(res, { errore: "manca restyling/snapshot-locale.json: python3 scripts/genera_snapshot_locale.py" }, 503);

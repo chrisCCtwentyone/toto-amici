@@ -86,3 +86,49 @@ export async function riprendiSchedina(giocatore: string, password: string): Pro
   if (r.ok && dati && Array.isArray(dati.righe) && typeof dati.vincita === "number") return dati as Consegna;
   throw new ErroreInvio(r.status, typeof dati?.errore === "string" ? dati.errore : "Qualcosa non ha funzionato: riprova fra poco.");
 }
+
+export interface LetturaFoto {
+  righe: { partita_id: number; pronostico: string; quota: number }[];
+  vincita: number | null;
+  non_riconosciute: string[];
+  modello: string;
+}
+
+/**
+ * «Compila dalla foto»: manda il JPEG (base64, text/plain: il Worker non fa JSON.parse del corpo) e riceve
+ * una PROPOSTA di lettura, che il giocatore deve confrontare con la foto. Foto e lettura restano in memoria.
+ * Nome e password viaggiano nelle intestazioni (codificati: una password con accenti romperebbe fetch).
+ */
+export async function leggiFoto(giocatore: string, password: string, base64: string, signal?: AbortSignal): Promise<LetturaFoto> {
+  let r: Response;
+  try {
+    r = await fetch("/api/leggi-foto", {
+      method: "POST",
+      signal,
+      headers: {
+        "content-type": "text/plain",
+        accept: "application/json",
+        "x-giocatore": encodeURIComponent(giocatore),
+        "x-password": encodeURIComponent(normalizzaPassword(password)),
+      },
+      body: base64,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new ErroreInvio(0, "Non riesco a collegarmi. Controlla la connessione e riprova, oppure compila a mano.");
+  }
+  const dati = (await r.json().catch(() => null)) as (Partial<LetturaFoto> & { errore?: string }) | null;
+  if (r.ok && dati && Array.isArray(dati.righe) && dati.righe.length > 0) {
+    return {
+      righe: dati.righe,
+      vincita: typeof dati.vincita === "number" ? dati.vincita : null,
+      non_riconosciute: Array.isArray(dati.non_riconosciute) ? dati.non_riconosciute : [],
+      modello: String(dati.modello ?? ""),
+    };
+  }
+  const per: Record<number, string> = {
+    413: "La foto è troppo grande: prova con uno screenshot.",
+    503: "La lettura dalla foto non è disponibile ora: compila a mano.",
+  };
+  throw new ErroreInvio(r.status, typeof dati?.errore === "string" ? dati.errore : (per[r.status] ?? "Non sono riuscito a leggere la foto: compila a mano."));
+}

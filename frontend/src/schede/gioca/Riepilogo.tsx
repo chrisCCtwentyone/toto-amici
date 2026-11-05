@@ -19,12 +19,14 @@ interface Props {
   errori: string[];
   inviando: boolean;
   erroreInvio: ErroreInvio | null;
+  /** data URL della foto da cui e' stata compilata la schedina, se c'e' */
+  foto?: string | null;
   onIndietro: () => void;
   onInvia: () => void;
 }
 
 /** Ultimo controllo prima dell'invio: si vede la schedina com'è, con gli errori. Si invia solo spuntando la casella. */
-export default function Riepilogo({ aperta, schedina, errori, inviando, erroreInvio, onIndietro, onInvia }: Props) {
+export default function Riepilogo({ aperta, schedina, errori, inviando, erroreInvio, foto, onIndietro, onInvia }: Props) {
   const [controllata, setControllata] = useState(false);
   const titolo = useRef<HTMLHeadingElement>(null);
   useEffect(() => titolo.current?.focus(), []);
@@ -36,6 +38,13 @@ export default function Riepilogo({ aperta, schedina, errori, inviando, erroreIn
       <p className="mb-3 text-ink-2">
         {schedina.giocatore || "Nessun nome scelto"} · Giornata {aperta.giornata}
       </p>
+
+      {foto && (
+        <details className="mb-3" open>
+          <summary className="min-h-11 cursor-pointer py-2 font-semibold text-ink">La foto della bolletta (tocca per aprire o chiudere)</summary>
+          <img src={foto} alt="La foto della tua bolletta" className="max-h-[60vh] w-full rounded-diretta border border-linea object-contain" />
+        </details>
+      )}
 
       <ul className="mb-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
         {TIPI.map((t) => {
@@ -97,7 +106,7 @@ export default function Riepilogo({ aperta, schedina, errori, inviando, erroreIn
 
       <label className="mt-3 flex min-h-11 cursor-pointer items-center gap-3 text-ink">
         <input type="checkbox" checked={controllata} onChange={(e) => setControllata(e.target.checked)} className="h-6 w-6 flex-none cursor-pointer accent-marchio" />
-        Ho controllato la mia schedina
+        {foto ? "Ho confrontato la schedina con la foto della bolletta" : "Ho controllato la mia schedina"}
       </label>
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">

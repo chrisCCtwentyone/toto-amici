@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Card, Pulsante, Scheletro, StatoVuoto } from "../componenti";
-import { caricaGiornataAperta, ErroreHttp, ErroreInvio, inviaSchedina, riprendiSchedina } from "../lib/api";
+import { caricaGiornataAperta, ErroreHttp, ErroreInvio, inviaSchedina, leggiFoto, riprendiSchedina } from "../lib/api";
 import { formattaEuro } from "../lib/format";
 import { erroriSchedina, type GiornataAperta } from "../../worker/schedina";
 import CartaPartita from "./gioca/CartaPartita";
 import Consegne from "./gioca/Consegne";
+import ControlloFoto from "./gioca/ControlloFoto";
 import Contatori from "./gioca/Contatori";
 import Riepilogo from "./gioca/Riepilogo";
+import { preparaFoto } from "./gioca/foto";
 import { righeDaScelte, sceltaDi, scelteDaRighe, type Scelte } from "./gioca/stato";
 import { contoAllaRovescia, testoConsegna, testoScadenza } from "./gioca/tempo";
 import { parseVincita } from "./gioca/vincita";
@@ -23,8 +25,11 @@ function nomeSalvato(giocatori: string[]): string {
   }
 }
 
+/** Foto della bolletta (data URL) e cosa non e' stato letto: solo in memoria, come i pronostici. */
+interface FotoLetta { anteprima: string; nonLetti: string[] }
+
 // Bozza in memoria: passando a un'altra scheda e tornando non si perde quanto composto (sparisce ricaricando la pagina).
-let bozza: { giornata: number; scelte: Scelte; vincita: string } | null = null;
+let bozza: { giornata: number; scelte: Scelte; vincita: string; foto: FotoLetta | null } | null = null;
 
 function ConteggioFinale({ scadenza, onScaduta }: { scadenza: string; onScaduta: () => void }) {
   const [ora, setOra] = useState(Date.now);
@@ -52,6 +57,11 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
   const [giocatore, setGiocatore] = useState(() => nomeSalvato(aperta.giocatori));
   const [scelte, setScelte] = useState<Scelte>(inizio?.scelte ?? {});
   const [vincitaTesto, setVincitaTesto] = useState(inizio?.vincita ?? "");
+  const [foto, setFoto] = useState<FotoLetta | null>(inizio?.foto ?? null);
+  const [leggendo, setLeggendo] = useState(false);
+  const [esitoFoto, setEsitoFoto] = useState("");
+  const annullaFoto = useRef<AbortController | null>(null);
+  const inputFoto = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [fase, setFase] = useState<Fase>("modulo");
   const [scaduta, setScaduta] = useState(() => Date.parse(aperta.scadenza_il) <= Date.now());
@@ -64,8 +74,8 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
   const segnaScaduta = useCallback(() => setScaduta(true), []);
 
   useEffect(() => {
-    bozza = { giornata: aperta.giornata, scelte, vincita: vincitaTesto };
-  }, [aperta.giornata, scelte, vincitaTesto]);
+    bozza = { giornata: aperta.giornata, scelte, vincita: vincitaTesto, foto };
+  }, [aperta.giornata, scelte, vincitaTesto, foto]);
 
   const vincita = parseVincita(vincitaTesto);
   const righe = righeDaScelte(partite, scelte);
@@ -117,6 +127,7 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
       const c = await riprendiSchedina(giocatore, password);
       setScelte(scelteDaRighe(c.righe));
       setVincitaTesto(String(c.vincita).replace(".", ","));
+      setFoto(null);
       setEsitoRiprendi("Ho ripreso la tua schedina consegnata: controllala e, se la cambi, rimandala.");
     } catch (e) {
       const stato = e instanceof ErroreInvio ? e.stato : 0;
@@ -131,12 +142,48 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
     }
   };
 
+  const scegliFoto = () => {
+    if (leggendo) return;
+    if (Object.keys(scelte).length > 0 && !window.confirm("Il modulo ha già dei pronostici: la lettura dalla foto li sostituirà. Continuare?")) return;
+    inputFoto.current?.click();
+  };
+  const leggiDallaFoto = async (file: File) => {
+    const ac = new AbortController();
+    annullaFoto.current = ac;
+    setLeggendo(true);
+    setEsitoFoto("");
+    try {
+      const pronta = await preparaFoto(file);
+      const lettura = await leggiFoto(giocatore, password, pronta.base64, ac.signal);
+      const nuove = scelteDaRighe(lettura.righe);
+      const nonLetti = [
+        ...partite.filter((p) => !nuove[p.id]).map((p) => `${p.casa}–${p.ospite}: pronostico non letto`),
+        ...lettura.non_riconosciute,
+        ...(lettura.vincita === null ? ["Vincita potenziale non letta: scrivila tu"] : []),
+      ];
+      setScelte(nuove);
+      setVincitaTesto(lettura.vincita === null ? "" : String(lettura.vincita).replace(".", ","));
+      setFoto({ anteprima: pronta.anteprima, nonLetti });
+      setEsitoFoto("Lettura fatta: controlla ogni partita con la foto prima di inviare.");
+      cima.current?.scrollIntoView({ block: "start" });
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") setEsitoFoto("Lettura annullata.");
+      else if (e instanceof ErroreInvio) setEsitoFoto(e.message);
+      else setEsitoFoto("Non riesco ad aprire questa immagine: prova con un altro file o compila a mano.");
+    } finally {
+      annullaFoto.current = null;
+      setLeggendo(false);
+    }
+  };
+
   // Svuota solo la bozza su questo telefono: una schedina gia' consegnata resta valida finche' non se ne invia un'altra.
-  const vuota = Object.keys(scelte).length === 0 && vincitaTesto === "";
+  const vuota = Object.keys(scelte).length === 0 && vincitaTesto === "" && foto === null;
   const azzera = () => {
     if (!window.confirm("Cancellare tutti i pronostici e la vincita e ricominciare da capo?")) return;
     setScelte({});
     setVincitaTesto("");
+    setFoto(null);
+    setEsitoFoto("");
     cima.current?.scrollIntoView({ block: "start" });
   };
 
@@ -164,7 +211,7 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
           <StatoVuoto titolo={`Le schedine della Giornata ${aperta.giornata} sono chiuse`}>Non si possono più consegnare o correggere.</StatoVuoto>
         </Card>
       ) : fase === "riepilogo" ? (
-        <Riepilogo aperta={{ ...aperta, partite }} schedina={schedina} errori={errori} inviando={inviando} erroreInvio={erroreInvio} onIndietro={() => vai("modulo")} onInvia={() => void invia()} />
+        <Riepilogo aperta={{ ...aperta, partite }} schedina={schedina} errori={errori} inviando={inviando} erroreInvio={erroreInvio} foto={foto?.anteprima} onIndietro={() => vai("modulo")} onInvia={() => void invia()} />
       ) : fase === "inviato" ? (
         <Card bandiera="accento" titolo="Schedina" evidenza="consegnata">
           <h3 ref={titoloRicevuta} tabIndex={-1} className="font-bold text-vinta">
@@ -189,6 +236,8 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
               ))}
             </select>
           </Card>
+
+          {foto && <ControlloFoto anteprima={foto.anteprima} nonLetti={foto.nonLetti} />}
 
           <div>
             <Contatori righe={righe} />
@@ -251,6 +300,31 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
               {riprendendo ? "Controllo…" : "Riprendi la mia schedina"}
             </Pulsante>
             <p role="status" className="mt-2 text-sm text-ink-2">{esitoRiprendi}</p>
+
+            <input
+              ref={inputFoto}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void leggiDallaFoto(f);
+              }}
+            />
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <Pulsante onClick={scegliFoto} disabled={leggendo || giocatore === "" || password.trim() === ""} className="w-full sm:w-auto">
+                <span aria-hidden="true">📷 </span>Compila dalla foto
+              </Pulsante>
+              {leggendo && <Pulsante onClick={() => annullaFoto.current?.abort()} className="w-full sm:w-auto">Annulla</Pulsante>}
+            </div>
+            <p role="status" className="mt-2 text-sm text-ink-2">
+              {leggendo
+                ? "Sto leggendo la bolletta… può volerci fino a un minuto."
+                : esitoFoto || (giocatore === "" || password.trim() === "" ? "Per compilare dalla foto scegli il tuo nome e scrivi la password." : "Scegli la foto o lo screenshot della bolletta: poi controlli tu.")}
+            </p>
           </Card>
 
           <div className="flex flex-col gap-3 sm:flex-row">
