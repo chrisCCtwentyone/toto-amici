@@ -207,3 +207,45 @@ class TestCorreggi:
         import inspect
         assert "correggi" in [c for c, _ in bt.COMANDI_ADMIN]
         assert 'CommandHandler("correggi", correggi_command)' in inspect.getsource(bt.main)
+
+
+class TestSchedineAdmin:
+    """/schedine: gli admin vedono tutte le schedine, anche a giornata aperta
+    (richiesta dei giocatori, 05/11/2026); guardarne una aperta avvisa gli altri admin."""
+
+    def _esegui(self, monkeypatch, argomenti, partite, kv):
+        bt.ADMIN_IDS = [ADMIN_DI_TEST, 777]
+        inviati = []
+        monkeypatch.setattr(bt, "pubblicazione_attiva", lambda: True)
+        monkeypatch.setattr(bt, "partite_football_data", lambda *a, **k: partite)
+        monkeypatch.setattr(bt, "leggi_kv", lambda chiave: kv.get(chiave))
+
+        async def send_message(chat_id, text, **_):
+            inviati.append((chat_id, text))
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=ADMIN_DI_TEST, full_name="Silvio", first_name="Silvio"))
+        asyncio.run(bt.schedine_command(update, SimpleNamespace(args=argomenti, bot=SimpleNamespace(send_message=send_message))))
+        return inviati
+
+    def test_giornata_aperta_mostra_tutto_a_chi_chiede_e_avvisa_gli_altri(self, monkeypatch):
+        partite = [partita(1, 10, "2026-10-30T19:45:00Z"), partita(2, 11, "2099-11-06T19:45:00Z")]
+        c = consegna_finta() | {"giornata": 11}
+        inviati = self._esegui(monkeypatch, [], partite, {"consegna_G11_DAVIDE": json.dumps(c).encode()})
+        a_me = "\n".join(t for chat, t in inviati if chat == ADMIN_DI_TEST)
+        assert "Giornata 11" in a_me and "1+OVER_2.5" in a_me and "Consegnate: 1 su" in a_me
+        avvisi = [t for chat, t in inviati if chat == 777]
+        assert avvisi and "Giornata 11" in avvisi[0] and "1+OVER_2.5" not in avvisi[0]
+
+    def test_giornata_chiusa_non_avvisa(self, monkeypatch):
+        partite = [partita(1, 10, "2026-10-30T19:45:00Z")]
+        inviati = self._esegui(monkeypatch, ["G10"], partite, {"consegna_G10_DAVIDE": json.dumps(consegna_finta()).encode()})
+        assert all(chat == ADMIN_DI_TEST for chat, _ in inviati)
+
+    def test_messaggi_sotto_il_limite_di_telegram(self):
+        blocchi = bt.blocchi_messaggio(["x" * 1500] * 7)
+        assert len(blocchi) > 1 and all(len(b) <= bt.LIMITE_TESTO_TELEGRAM for b in blocchi)
+        assert sum(b.count("x") for b in blocchi) == 1500 * 7
+
+    def test_comando_registrato(self):
+        import inspect
+        assert "schedine" in [c for c, _ in bt.COMANDI_ADMIN]
+        assert 'CommandHandler("schedine", schedine_command)' in inspect.getsource(bt.main)

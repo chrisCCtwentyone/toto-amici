@@ -56,7 +56,7 @@ export default function Consegne({ aperta, versione, chiusa, onChiusa }: Props) 
     return (
       <Card titolo="Chi ha" evidenza="consegnato">
         <p className="mb-2 text-ink-2">
-          {dati.consegnate.length} su {aperta.giocatori.length}. Le schedine restano segrete fino alla scadenza.
+          {dati.consegnate.length} su {aperta.giocatori.length}. Gli altri giocatori le vedono solo dopo la scadenza.
         </p>
         {dati.consegnate.length > 0 ? (
           <ul className="divide-y divide-linea border-y border-linea">

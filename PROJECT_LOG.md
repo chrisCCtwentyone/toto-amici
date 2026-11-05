@@ -108,6 +108,13 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 05/11/2026 — Admin: tutte le schedine dal sito con /schedine; tasto «Cancella e ricomincia»
+
+- **Richiesta dei giocatori**: un admin deve poter controllare che le schedine consegnate dal sito siano a posto **prima** della scadenza. Nuovo comando **`/schedine`** (o `/schedine G10`): senza argomento mostra la giornata aperta (altrimenti l'ultima chiusa), con «Consegnate X su 16», chi manca e ogni schedina con righe numerate e orario di consegna. Legge `consegna_G<n>_NOME` per ogni giocatore; i messaggi si spezzano sotto i 4096 caratteri di Telegram (`blocchi_messaggio`). Va solo a chi lo chiede; se la giornata è ancora aperta gli altri admin ricevono «ha guardato le schedine… ancora aperta» (il rischio «gli admin possono leggere il deposito» era già accettato nell'analisi, con questo avviso come contrappeso). `/correggi` resta solo per le giornate chiuse: prima della scadenza il giocatore corregge da solo rimandando.
+- **Regola cambiata**: la schedina ora è segreta agli **altri giocatori** fino alla scadenza, non più a tutti; i testi della scheda «Gioca» lo dicono.
+- **Sito, scheda «Gioca»**: tasto **«Cancella e ricomincia»** accanto a «Controlla la schedina», con conferma; svuota pronostici e vincita (restano nome e password), disattivato se non c'è niente da cancellare. Non tocca una schedina già consegnata: vale finché non se ne invia un'altra.
+- Test: `tests/test_schedine_sito.py::TestSchedineAdmin` (4). Tasto provato nel browser con una giornata finta.
+
 ### 02/11/2026 — Il bot non si risvegliava dopo la pausa notturna: sveglia dal Worker Cloudflare
 
 - **Fatti** (dalla nota lasciata da una sessione da telefono, che ha letto log ed eventi Render): la pausa notturna ha funzionato per la prima volta (ultimo ping di cron-job.org all'01:50, ultimo `task_autoping` all'01:59:55, "Application is stopping" alle 02:14:55). Dalle 02:15 alle 14:50 zero righe di log: i ping di cron-job.org dalle 07:00 non hanno mai riacceso il container, sono falliti tutti e cron-job.org ha disattivato il job. Svegliato a mano alle 14:50: 53 s fra avvio Render e risposta.

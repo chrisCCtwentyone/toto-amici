@@ -106,6 +106,15 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
     }
   };
 
+  // Svuota solo la bozza su questo telefono: una schedina gia' consegnata resta valida finche' non se ne invia un'altra.
+  const vuota = Object.keys(scelte).length === 0 && vincitaTesto === "";
+  const azzera = () => {
+    if (!window.confirm("Cancellare tutti i pronostici e la vincita e ricominciare da capo?")) return;
+    setScelte({});
+    setVincitaTesto("");
+    cima.current?.scrollIntoView({ block: "start" });
+  };
+
   const controlla = (e: FormEvent) => {
     e.preventDefault();
     setErroreInvio(null);
@@ -118,7 +127,7 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
         <p className="font-semibold text-ink">Si chiude {testoScadenza(aperta.scadenza_il)}</p>
         {!scaduta && <ConteggioFinale scadenza={aperta.scadenza_il} onScaduta={segnaScaduta} />}
         <p className="mt-2 text-ink-2">
-          Componi la tua schedina: resta segreta fino alla scadenza, poi la vedono tutti. Puoi correggerla e rimandarla fino ad allora: vale l'ultima.
+          Componi la tua schedina: gli altri giocatori la vedono solo dopo la scadenza (gli admin possono controllarla prima). Puoi correggerla e rimandarla fino ad allora: vale l'ultima.
         </p>
         <p className="mt-3 border-l-[6px] border-l-avviso-bordo bg-avviso-fondo px-3 py-2 text-ink">
           Questa è una prova: per i punti conta ancora la bolletta pubblicata nel gruppo.
@@ -202,7 +211,10 @@ function Giornata({ aperta }: { aperta: GiornataAperta }) {
             <p id="gioca-password-aiuto" className="mt-1 text-sm text-ink-2">La password te la dà un admin.</p>
           </Card>
 
-          <Pulsante type="submit" variante="primario" className="w-full sm:w-auto sm:justify-self-start">Controlla la schedina</Pulsante>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <Pulsante type="submit" variante="primario" className="w-full sm:w-auto">Controlla la schedina</Pulsante>
+            <Pulsante onClick={azzera} disabled={vuota} className="w-full sm:w-auto">Cancella e ricomincia</Pulsante>
+          </div>
         </form>
       )}
 

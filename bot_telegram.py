@@ -3807,6 +3807,78 @@ async def correggi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                                           f"(Giornata {giornata}): {escape_markdown(descrizione)}")
 
 
+# ------------------------------------------
+# /schedine: gli admin vedono TUTTE le schedine dal sito, anche a giornata aperta
+# ------------------------------------------
+# Richiesta dei giocatori (05/11/2026): un admin controlla che i caricamenti
+# siano a posto prima della scadenza. E' il rischio gia' accettato nell'analisi
+# (gli admin possono leggere il deposito): lo tiene sotto controllo l'avviso
+# agli altri admin quando si guarda una giornata ancora aperta.
+LIMITE_TESTO_TELEGRAM = 4000   # Telegram rifiuta oltre 4096 caratteri
+
+
+def blocchi_messaggio(parti, limite=LIMITE_TESTO_TELEGRAM):
+    """Unisce i pezzi in messaggi che stanno sotto il limite, senza spezzare un pezzo."""
+    blocchi, corrente = [], ""
+    for p in parti:
+        if corrente and len(corrente) + 2 + len(p) > limite:
+            blocchi.append(corrente)
+            corrente = ""
+        corrente = f"{corrente}\n\n{p}" if corrente else p
+    return blocchi + ([corrente] if corrente else [])
+
+
+async def schedine_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not e_admin(update.effective_user.id): return
+    chi = update.effective_user.id
+    rispondi = lambda testo: avvisa_admin(context, testo, destinatari=chi, parse_mode=None)
+    argomenti = list(context.args or [])
+    giornata = int(argomenti[0][1:]) if argomenti and re.fullmatch(r"[Gg]\d{1,2}", argomenti[0]) else None
+    if not pubblicazione_attiva():
+        await rispondi("ℹ️ Il collegamento con il sito non e' attivo (mancano le variabili Cloudflare).")
+        return
+    try:
+        partite = await asyncio.to_thread(partite_football_data)
+    except Exception as e:
+        await rispondi(f"❌ Non riesco a leggere il calendario da Football-Data: {_errore_leggibile(e)}")
+        return
+    adesso = datetime.now(pytz.UTC)
+    scadenze = scadenze_schedine(partite)
+    if giornata is None:
+        aperta = giornata_aperta(partite, adesso)
+        chiuse = [g for g, s in scadenze.items() if s <= adesso]
+        giornata = aperta["giornata"] if aperta else (max(chiuse) if chiuse else None)
+        if giornata is None:
+            await rispondi("Nessuna giornata da mostrare. Uso: /schedine oppure /schedine G10")
+            return
+    ancora_aperta = giornata in scadenze and scadenze[giornata] > adesso
+
+    def leggi_tutte():
+        trovate = {}
+        for g in GIOCATORI:
+            grezza = leggi_kv(f"consegna_G{giornata}_{g.upper()}")
+            if grezza is not None:
+                trovate[g.upper()] = json.loads(grezza)
+        return trovate
+    try:
+        consegne = await asyncio.to_thread(leggi_tutte)
+    except Exception as e:
+        await rispondi(f"❌ Non riesco a leggere le schedine: {_errore_leggibile(e)}")
+        return
+
+    mancano = [g.upper() for g in GIOCATORI if g.upper() not in consegne]
+    stato = "APERTA: i giocatori possono ancora correggerle" if ancora_aperta else "chiusa"
+    intestazione = f"📋 Schedine dal sito - Giornata {giornata} ({stato})\nConsegnate: {len(consegne)} su {len(GIOCATORI)}"
+    if mancano:
+        intestazione += "\nMancano: " + ", ".join(mancano)
+    parti = [intestazione] + [f"{testo_consegna(c)}\nConsegnata il {c.get('consegnata_il', '?')} (UTC)"
+                              for _, c in sorted(consegne.items())]
+    for blocco in blocchi_messaggio(parti):
+        await rispondi(blocco)
+    if ancora_aperta and consegne:
+        await traccia_azione(update, context, f"ha guardato le schedine dal sito della Giornata {giornata}, ancora aperta")
+
+
 COMANDI_ADMIN = [
     ("start", "Apri il menu principale"),
     ("status", "Giornata corrente e schedine mancanti"),
@@ -3816,6 +3888,7 @@ COMANDI_ADMIN = [
     ("pubblica", "Pubblica subito lo snapshot per il sito nuovo"),
     ("password", "Nuova password di un giocatore per il sito"),
     ("correggi", "Correggi una schedina del sito (dopo la scadenza)"),
+    ("schedine", "Vedi tutte le schedine consegnate dal sito"),
 ]
 
 # Riservati all'owner: toccano una credenziale e cancellano dati.
@@ -3963,6 +4036,7 @@ def main():
     app.add_handler(CommandHandler("pubblica", pubblica_command))
     app.add_handler(CommandHandler("password", password_command))
     app.add_handler(CommandHandler("correggi", correggi_command))
+    app.add_handler(CommandHandler("schedine", schedine_command))
     app.add_handler(ConversationHandler(
         entry_points=[CommandHandler("archiviastagione", archivia_stagione_command)],
         states={CONFERMA_ARCHIVIA_STAGIONE: [
