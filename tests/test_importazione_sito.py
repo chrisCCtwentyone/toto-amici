@@ -130,12 +130,14 @@ class TestDifferenze:
 
 
 class TestJob:
-    def _esegui(self, monkeypatch, stato="", esito=None):
-        partita = dict(PARTITA_FD, utcDate=(datetime.now(pytz.UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    def _esegui(self, monkeypatch, stato="", esito=None, giornate=(5,), prima=1):
+        quando = (datetime.now(pytz.UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        partite = [dict(PARTITA_FD, id=g, matchday=g, utcDate=quando) for g in giornate]
         chiamate, avvisi, scritti = [], [], {}
+        monkeypatch.setattr(bt, "PRIMA_GIORNATA_DA_IMPORTARE", prima)
         monkeypatch.setattr(bt, "pubblicazione_attiva", lambda: True)
         monkeypatch.setattr(bt, "in_pausa_notturna", lambda *_: False)
-        monkeypatch.setattr(bt, "partite_football_data", lambda *a, **k: [partita])
+        monkeypatch.setattr(bt, "partite_football_data", lambda *a, **k: partite)
         monkeypatch.setattr(bt, "leggi_stato", lambda chiave, default=None, service=None: stato or default)
         monkeypatch.setattr(bt, "scrivi_stato", lambda chiave, valore, service=None: scritti.update({chiave: valore}))
         monkeypatch.setattr(bt, "programma_pubblicazione", lambda *_a, **_k: None)
@@ -143,6 +145,8 @@ class TestJob:
 
         async def finta(giornata, partite):
             chiamate.append(giornata)
+            if callable(esito):
+                return esito(giornata)
             return esito or {"importate": ["MARIO"], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": []}
 
         async def avvisa(context, testo, **_):
@@ -165,6 +169,19 @@ class TestJob:
         esito = {"importate": [], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": ["LUCA: 503"]}
         _, _, scritti = self._esegui(monkeypatch, esito=esito)
         assert scritti == {}
+
+    def test_recupera_una_giornata_rimasta_indietro_in_ordine(self, monkeypatch):
+        chiamate, _, scritti = self._esegui(monkeypatch, stato="3", giornate=(4, 5))
+        assert chiamate == [4, 5] and scritti == {bt.CHIAVE_SCHEDINE_SITO_IMPORTATE: 5}
+
+    def test_dopo_un_guasto_non_salta_alla_giornata_dopo(self, monkeypatch):
+        guasto = {"importate": [], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": ["x"]}
+        chiamate, _, scritti = self._esegui(monkeypatch, stato="3", giornate=(4, 5), esito=lambda g: guasto)
+        assert chiamate == [4] and scritti == {}
+
+    def test_le_giornate_della_prova_non_si_importano(self, monkeypatch):
+        chiamate, _, _ = self._esegui(monkeypatch, giornate=(10,), prima=11)
+        assert chiamate == []
 
     def test_registrato_e_azzerato_con_la_stagione(self):
         import inspect
@@ -189,6 +206,36 @@ class TestCorreggiDopoImportazione:
         asyncio.run(bt.correggi_command(update, SimpleNamespace(args=["mario", "G5", "vincita", "150"],
                                                                 bot=SimpleNamespace(send_message=send_message))))
         assert scritte == {} and "foglio" in inviati[0]
+
+    def test_foglio_illeggibile_non_corregge_di_nascosto_solo_il_sito(self, monkeypatch):
+        partita = dict(PARTITA_FD, utcDate="2026-10-04T18:45:00Z")
+        bt.ADMIN_IDS = [ADMIN_DI_TEST]
+        inviati, scritte = [], {}
+        monkeypatch.setattr(bt, "pubblicazione_attiva", lambda: True)
+        monkeypatch.setattr(bt, "partite_football_data", lambda *a, **k: [partita])
+        monkeypatch.setattr(bt, "leggi_kv", lambda chiave: json.dumps(consegna()).encode())
+        monkeypatch.setattr(bt, "scrivi_kv", lambda *a, **k: scritte.update({"x": 1}))
+
+        def rotto():
+            raise RuntimeError("503")
+        monkeypatch.setattr(bt, "leggi_giocate_foglio", rotto)
+
+        async def send_message(chat_id, text, **_):
+            inviati.append(text)
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=ADMIN_DI_TEST, full_name="Silvio", first_name="Silvio"))
+        asyncio.run(bt.correggi_command(update, SimpleNamespace(args=["mario", "G5", "vincita", "150"],
+                                                                bot=SimpleNamespace(send_message=send_message))))
+        assert scritte == {} and "riprova" in inviati[0]
+
+
+class TestGiornataImportataNonSiRiapre:
+    def test_rinvio_della_prima_partita_dopo_l_importazione(self):
+        futuro = (datetime.now(pytz.UTC) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        dopo = (datetime.now(pytz.UTC) + timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        partite = [dict(PARTITA_FD, id=1, matchday=11, utcDate=futuro), dict(PARTITA_FD, id=2, matchday=12, utcDate=dopo)]
+        adesso = datetime.now(pytz.UTC)
+        assert bt.giornata_aperta(partite, adesso)["giornata"] == 11
+        assert bt.giornata_aperta(partite, adesso, gia_chiusa=11)["giornata"] == 12
 
 
 class TestPromemoria:

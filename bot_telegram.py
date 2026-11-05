@@ -3592,7 +3592,7 @@ def scadenze_schedine(partite):
     return scadenze
 
 
-def giornata_aperta(partite, adesso, giocatori=None):
+def giornata_aperta(partite, adesso, giocatori=None, gia_chiusa=0):
     """La prima giornata la cui scadenza (prima partita meno 5 minuti) e' ancora
     futura, con le sue partite in ordine d'orario. None a stagione finita.
 
@@ -3602,7 +3602,10 @@ def giornata_aperta(partite, adesso, giocatori=None):
     conta per la scadenza ma resta nella schedina (va pronosticata comunque)."""
     per_giornata = _partite_per_giornata(partite)
     for numero, scadenza in sorted(scadenze_schedine(partite).items()):
-        if scadenza <= adesso:
+        # gia_chiusa: le sue schedine sono nel foglio e sul sito. Se la prima partita
+        # viene rinviata la scadenza si sposta avanti, ma riaprire la giornata farebbe
+        # copiare le schedine ormai visibili (verifica del 05/11/2026, problema 9).
+        if scadenza <= adesso or numero <= gia_chiusa:
             continue
         lista = sorted(per_giornata[numero], key=lambda m: m.get("utcDate") or "9999")
         nome = lambda squadra: squadra.get("shortName") or squadra.get("name") or "?"
@@ -3620,7 +3623,9 @@ def pubblica_giornata_aperta(partite, adesso, forza=False):
     """Scrive in KV la giornata aperta se e' cambiata. NON SOLLEVA MAI: come lo
     snapshot, la pubblicazione non deve far fallire nient'altro."""
     try:
-        aperta = giornata_aperta(partite, adesso)
+        # ponytail: il ricordo e' quello in RAM dell'importazione, riletto dal foglio Stato al
+        # primo giro dopo l'avvio (3 minuti): un rinvio proprio in quei minuti non e' coperto.
+        aperta = giornata_aperta(partite, adesso, gia_chiusa=_ultima_importazione["giornata"] or 0)
         if aperta is None:
             return
         corpo = json.dumps(aperta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -3822,8 +3827,8 @@ async def correggi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         righe_foglio = righe_schedina_esistente(await asyncio.to_thread(leggi_giocate_foglio), nome, giornata)
     except Exception as e:
-        logging.warning("/correggi: Giocate non leggibile, correggo solo il sito: %s", e)
-        righe_foglio = []
+        await rispondi(f"❌ Non riesco a controllare il foglio Google, riprova fra poco: {_errore_leggibile(e)}")
+        return
     if righe_foglio:
         await rispondi(f"ℹ️ La schedina di {nome} della Giornata {giornata} e' gia' nel foglio Google "
                        f"(Giocate, righe {righe_foglio[0]}-{righe_foglio[-1]}): i punti si calcolano da li', "
@@ -3960,6 +3965,9 @@ async def schedine_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # letture e avvisi.
 INTERVALLO_IMPORTAZIONE_S = 600
 GIORNI_RECUPERO_IMPORTAZIONE = 4   # oltre, una giornata chiusa non si importa piu' da sola
+# Fino alla Giornata 10 le schedine del sito erano una prova e i punti venivano dalle foto:
+# importarle adesso cambierebbe classifiche gia' chiuse.
+PRIMA_GIORNATA_DA_IMPORTARE = 11
 # Solo per non ripetere lo stesso avviso a ogni giro (il ricordo vero e' nel foglio Stato).
 _ultima_importazione = {"giornata": None, "testo": None}
 
@@ -4096,32 +4104,33 @@ def testo_importazione(giornata, esito):
 
 
 async def task_importa_schedine_sito(context: ContextTypes.DEFAULT_TYPE):
-    """Ogni 10 minuti: se l'ultima giornata chiusa (negli ultimi giorni) non e'
-    ancora stata importata, la importa e avvisa tutti gli admin."""
+    """Ogni 10 minuti: importa, in ordine, le giornate chiuse negli ultimi giorni
+    e non ancora importate (anche piu' d'una, se un guasto ne ha lasciata
+    indietro una), e avvisa tutti gli admin."""
     try:
         if not pubblicazione_attiva() or in_pausa_notturna(datetime.now(TZ_ROMA)):
             return
         partite = await asyncio.to_thread(partite_football_data)
         adesso = datetime.now(pytz.UTC)
-        chiuse = [g for g, s in scadenze_schedine(partite).items()
-                  if s <= adesso and adesso - s < timedelta(days=GIORNI_RECUPERO_IMPORTAZIONE)]
-        if not chiuse:
-            return
-        giornata = max(chiuse)
-        if _ultima_importazione["giornata"] == giornata:
-            return
-        if str(await asyncio.to_thread(leggi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, "")) == str(giornata):
-            _ultima_importazione["giornata"] = giornata
-            return
-        partite_giornata = [m for m in partite if m.get("matchday") == giornata]
-        esito = await importa_schedine_sito(giornata, partite_giornata)
-        if esito["importate"]:
-            programma_pubblicazione(context)
-        testo = testo_importazione(giornata, esito)
-        if testo != _ultima_importazione["testo"]:
-            await avvisa_admin(context, testo, parse_mode=None)
-            _ultima_importazione["testo"] = testo
-        if not esito["errori"]:
+        fatta = _ultima_importazione["giornata"]
+        if fatta is None:
+            letta = str(await asyncio.to_thread(leggi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, "") or "")
+            fatta = int(letta) if letta.isdigit() else 0
+            _ultima_importazione["giornata"] = fatta
+        da_fare = sorted(g for g, sc in scadenze_schedine(partite).items()
+                         if sc <= adesso and adesso - sc < timedelta(days=GIORNI_RECUPERO_IMPORTAZIONE)
+                         and g > fatta and g >= PRIMA_GIORNATA_DA_IMPORTARE)
+        for giornata in da_fare:
+            partite_giornata = [m for m in partite if m.get("matchday") == giornata]
+            esito = await importa_schedine_sito(giornata, partite_giornata)
+            if esito["importate"]:
+                programma_pubblicazione(context)
+            testo = testo_importazione(giornata, esito)
+            if testo != _ultima_importazione["testo"]:
+                await avvisa_admin(context, testo, parse_mode=None)
+                _ultima_importazione["testo"] = testo
+            if esito["errori"]:
+                break   # si riprova al giro dopo, sempre in ordine
             _ultima_importazione["giornata"] = giornata
             try:
                 await asyncio.to_thread(scrivi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, giornata)

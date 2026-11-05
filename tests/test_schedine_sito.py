@@ -180,6 +180,7 @@ class TestCorreggi:
         monkeypatch.setattr(bt, "partite_football_data", lambda *a, **k: partite)
         monkeypatch.setattr(bt, "leggi_kv", lambda chiave: kv.get(chiave))
         monkeypatch.setattr(bt, "scrivi_kv", lambda chiave, corpo, scadenza_s=None: scritte.update({chiave: (json.loads(corpo), scadenza_s)}))
+        monkeypatch.setattr(bt, "leggi_giocate_foglio", lambda: [["Giornata", "Giocatore"]])  # non ancora nel foglio
 
         async def send_message(chat_id, text, **_):
             inviati.append((chat_id, text))
