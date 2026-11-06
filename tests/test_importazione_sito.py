@@ -130,7 +130,7 @@ class TestDifferenze:
 
 
 class TestJob:
-    def _esegui(self, monkeypatch, stato="", esito=None, giornate=(5,), prima=1):
+    def _esegui(self, monkeypatch, stato="", esito=None, giornate=(5,), prima=1, leggi=None):
         quando = (datetime.now(pytz.UTC) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         partite = [dict(PARTITA_FD, id=g, matchday=g, utcDate=quando) for g in giornate]
         chiamate, avvisi, scritti = [], [], {}
@@ -138,7 +138,7 @@ class TestJob:
         monkeypatch.setattr(bt, "pubblicazione_attiva", lambda: True)
         monkeypatch.setattr(bt, "in_pausa_notturna", lambda *_: False)
         monkeypatch.setattr(bt, "partite_football_data", lambda *a, **k: partite)
-        monkeypatch.setattr(bt, "leggi_stato", lambda chiave, default=None, service=None: stato or default)
+        monkeypatch.setattr(bt, "leggi_stato", leggi or (lambda chiave, default=None, service=None: stato or default))
         monkeypatch.setattr(bt, "scrivi_stato", lambda chiave, valore, service=None: scritti.update({chiave: valore}))
         monkeypatch.setattr(bt, "programma_pubblicazione", lambda *_a, **_k: None)
         monkeypatch.setattr(bt, "_ultima_importazione", {"giornata": None, "testo": None})
@@ -159,7 +159,7 @@ class TestJob:
     def test_importa_la_giornata_chiusa_e_la_segna(self, monkeypatch):
         chiamate, avvisi, scritti = self._esegui(monkeypatch)
         assert chiamate == [5] and "MARIO" in avvisi[0]
-        assert scritti == {bt.CHIAVE_SCHEDINE_SITO_IMPORTATE: 5}
+        assert scritti[bt.CHIAVE_SCHEDINE_SITO_IMPORTATE] == 5 and scritti[bt.CHIAVE_TENTATIVI_IMPORTAZIONE] == ""
 
     def test_giornata_gia_importata_non_si_rifa(self, monkeypatch):
         chiamate, avvisi, _ = self._esegui(monkeypatch, stato="5")
@@ -168,25 +168,46 @@ class TestJob:
     def test_guasto_passeggero_non_segna_la_giornata(self, monkeypatch):
         esito = {"importate": [], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": ["LUCA: 503"]}
         _, _, scritti = self._esegui(monkeypatch, esito=esito)
-        assert scritti == {}
+        assert bt.CHIAVE_SCHEDINE_SITO_IMPORTATE not in scritti
+        assert scritti[bt.CHIAVE_TENTATIVI_IMPORTAZIONE] == "5|1"
 
     def test_recupera_una_giornata_rimasta_indietro_in_ordine(self, monkeypatch):
         chiamate, _, scritti = self._esegui(monkeypatch, stato="3", giornate=(4, 5))
-        assert chiamate == [4, 5] and scritti == {bt.CHIAVE_SCHEDINE_SITO_IMPORTATE: 5}
+        assert chiamate == [4, 5] and scritti[bt.CHIAVE_SCHEDINE_SITO_IMPORTATE] == 5
 
     def test_dopo_un_guasto_non_salta_alla_giornata_dopo(self, monkeypatch):
         guasto = {"importate": [], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": ["x"]}
         chiamate, _, scritti = self._esegui(monkeypatch, stato="3", giornate=(4, 5), esito=lambda g: guasto)
-        assert chiamate == [4] and scritti == {}
+        assert chiamate == [4] and bt.CHIAVE_SCHEDINE_SITO_IMPORTATE not in scritti
 
     def test_le_giornate_della_prova_non_si_importano(self, monkeypatch):
         chiamate, _, _ = self._esegui(monkeypatch, giornate=(10,), prima=11)
         assert chiamate == []
 
+    def test_dopo_tre_tentativi_interrotti_si_ferma_e_avvisa(self, monkeypatch):
+        # il foglio dice che la G5 e' gia' stata iniziata 3 volte senza finire (bot spento a meta')
+        leggi = lambda chiave, default=None, service=None: "5|3" if chiave == bt.CHIAVE_TENTATIVI_IMPORTAZIONE else (default or "")
+        chiamate, avvisi, scritti = self._esegui(monkeypatch, leggi=leggi)
+        assert chiamate == [] and "fermata" in avvisi[0] and "/importa G5" in avvisi[0]
+        assert scritti == {}
+
+    def test_lettura_del_contatore(self):
+        assert bt.tentativi_importazione("11|2", 11) == 2
+        assert bt.tentativi_importazione("10|5", 11) == 0
+        assert bt.tentativi_importazione("", 11) == 0 and bt.tentativi_importazione("11|x", 11) == 0
+
+    def test_importazione_in_un_solo_thread(self):
+        """Il riavvio del 06/11/2026: un to_thread per giocatore. Il lavoro bloccante sta in una funzione sola."""
+        import inspect
+        assert inspect.getsource(bt.importa_schedine_sito).count("to_thread") == 1
+
     def test_registrato_e_azzerato_con_la_stagione(self):
         import inspect
         assert "task_importa_schedine_sito" in inspect.getsource(bt.main)
         assert "CHIAVE_SCHEDINE_SITO_IMPORTATE" in inspect.getsource(bt.archivia_stagione)
+        assert "CHIAVE_TENTATIVI_IMPORTAZIONE" in inspect.getsource(bt.archivia_stagione)
+        assert 'CommandHandler("importa", importa_command)' in inspect.getsource(bt.main)
+        assert "faulthandler.enable()" in inspect.getsource(bt.main)
 
 
 class TestCorreggiDopoImportazione:

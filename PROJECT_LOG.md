@@ -108,6 +108,14 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 06/11/2026 — Riavvii a catena durante la prima importazione delle schedine del sito
+
+- **Fatti** (log e metriche Render): alla chiusura della Giornata 11 (20:40) `task_importa_schedine_sito` e' partito puntuale, ma da li' il bot e' ripartito («Running 'python bot_telegram.py'») ogni 4-5 minuti, sempre 25-55 s dopo l'avvio dell'importazione, **senza nessun errore nei log** e senza eventi `server_failed`. A ogni giro scriveva qualche schedina e moriva prima di salvare lo stato, quindi ripartiva da capo: gli admin ricevevano a ripetizione «📥 Schedine del sito – Giornata 11» e VINCENZO (ultimo in ordine alfabetico) e' comparso nel foglio solo dopo un'ora. Fermato alle 21:54 scrivendo a mano `schedine_sito_importate = 11` nel foglio `Stato`; da li' nessun riavvio.
+- **Causa probabile** (non dimostrata: Render non lascia traccia e la memoria campionata ogni 30 s restava ~150 MB): memoria. La prima versione faceva un `asyncio.to_thread` per giocatore (KV, salvataggio, confronto, piu' di 30 passaggi su thread diversi) e su Linux ogni thread si tiene la sua arena glibc (lo stesso meccanismo della Sessione 18). In locale la sola importazione portava il processo da 113 a 286 MB.
+- **Correzioni**: tutto il lavoro in **un solo thread** (`_importa_schedine_sito_bloccante`), con **una** lettura del foglio e controllo «gia' presente» in memoria (si chiama `scrivi_su_sheets_con_regole` solo per le schedine nuove, e lei ricontrolla comunque), lock dei salvataggi per tutta la durata, `libera_memoria_al_sistema_operativo()` e riga di log «Importazione schedine G<n>: memoria X MB -> Y MB dopo il rilascio». **Stato salvato prima dell'avviso**. **Freno**: contatore `importazione_tentativi` («G|n») nel foglio `Stato`; dopo 3 importazioni iniziate e non finite la giornata non si riprova da sola e gli admin ricevono «⛔ Importazione fermata» con `/importa G<n>` (nuovo comando admin, rifa' l'importazione a mano, innocuo se gia' fatta). `faulthandler.enable()` all'avvio: un'uscita improvvisa per errore nativo lascia lo stack nel log.
+- **Alla Giornata 12** (scadenza 21/11 ore 14:55) controllare nei log la riga «Importazione schedine G12: memoria …» e che non ci siano riavvii.
+- Test: `tests/test_importazione_sito.py` (24), pytest 1083, dry-run G10 senza differenze (G11: solo righe nuove non ancora calcolate).
+
 ### 05/11/2026 (notte) — «Compila dalla foto» nella scheda Gioca
 
 - **Richiesta dell'utente**: il giocatore carica la foto o lo screenshot della bolletta, Gemini riempie carte (pronostico e quota) e vincita, il giocatore confronta con la foto e conferma, oppure corregge a mano.

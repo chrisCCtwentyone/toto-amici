@@ -1,6 +1,7 @@
 import os
 import sys
 import gc
+import faulthandler
 import hashlib
 import ctypes
 import json
@@ -1381,6 +1382,7 @@ CHIAVE_ULTIMO_RIEPILOGO = "ultima_giornata_riepilogo"
 CHIAVE_ULTIMO_AUTO_UPDATE = "ultimo_auto_update"
 CHIAVE_AVVISI_SNAPSHOT = "avvisi_snapshot"  # impronta degli avvisi gia' mandati agli admin (Fase 1B)
 CHIAVE_SCHEDINE_SITO_IMPORTATE = "schedine_sito_importate"  # ultima giornata le cui schedine del sito sono nel foglio
+CHIAVE_TENTATIVI_IMPORTAZIONE = "importazione_tentativi"    # "G|n": importazioni iniziate e non finite (freno ai riavvii)
 
 
 def leggi_stato(chiave, default=None, service=None):
@@ -1500,7 +1502,7 @@ def archivia_stagione(etichetta):
     _avvisi_visti = None
     # Idem per l'importazione delle schedine del sito: la Giornata 1 dell'anno dopo non e' gia' importata.
     for chiave in (CHIAVE_ULTIMO_RIEPILOGO, CHIAVE_ULTIMO_AUTO_UPDATE, CHIAVE_AVVISI_SNAPSHOT,
-                   CHIAVE_SCHEDINE_SITO_IMPORTATE):
+                   CHIAVE_SCHEDINE_SITO_IMPORTATE, CHIAVE_TENTATIVI_IMPORTAZIONE):
         try:
             scrivi_stato(chiave, "")
         except Exception as e:
@@ -3968,8 +3970,17 @@ GIORNI_RECUPERO_IMPORTAZIONE = 4   # oltre, una giornata chiusa non si importa p
 # Fino alla Giornata 10 le schedine del sito erano una prova e i punti venivano dalle foto:
 # importarle adesso cambierebbe classifiche gia' chiuse.
 PRIMA_GIORNATA_DA_IMPORTARE = 11
+# Freno: se il bot si spegne a meta' importazione (06/11/2026: riavvii ogni 4-5 minuti per un'ora),
+# dopo 3 tentativi non finiti la giornata non si riprova da sola: si avvisano gli admin (/importa per riprovare).
+MAX_TENTATIVI_IMPORTAZIONE = 3
+
+
+def tentativi_importazione(valore, giornata):
+    """Quanti tentativi non finiti risultano per quella giornata dal valore «G|n» del foglio Stato."""
+    g, _, n = str(valore or "").partition("|")
+    return int(n) if g == str(giornata) and n.isdigit() else 0
 # Solo per non ripetere lo stesso avviso a ogni giro (il ricordo vero e' nel foglio Stato).
-_ultima_importazione = {"giornata": None, "testo": None}
+_ultima_importazione = {"giornata": None, "testo": None, "fermata": None}
 
 
 def quota_per_foglio(riga):
@@ -4041,43 +4052,77 @@ def differenze_sito_foglio(consegna, righe_foglio, giornata, partite_giornata):
     return differenze
 
 
-async def importa_schedine_sito(giornata, partite_giornata):
-    """Scrive nel foglio le schedine del sito di quella giornata. Restituisce un
-    dict con importate, uguali, diverse {NOME: [differenze]}, senza_quota, errori.
-    Non solleva: un giocatore che fallisce non ferma gli altri."""
+def _importa_schedine_sito_bloccante(giornata, partite_giornata):
+    """Tutto il lavoro dell'importazione in UN solo thread, con UNA lettura del foglio.
+
+    Perche' (06/11/2026): la prima versione faceva un asyncio.to_thread per ogni
+    giocatore (KV, salvataggio, confronto): 30+ passaggi su thread diversi, e su
+    Linux ogni thread si tiene la sua arena di memoria glibc (vedi
+    libera_memoria_al_sistema_operativo). Alla chiusura della Giornata 11 il bot
+    e' stato riavviato da Render ogni 4-5 minuti, sempre a meta' importazione,
+    senza nessun errore nei log, finche' lo stato non e' stato scritto a mano."""
     # errori = guasti passeggeri (Sheets, KV): si riprova al giro dopo.
     # scartate = schedine che non si possono scrivere cosi' come sono: riprovare non serve.
     esito = {"importate": [], "uguali": [], "diverse": {}, "senza_quota": [], "scartate": [], "errori": []}
-    consegne = await asyncio.to_thread(consegne_della_giornata, giornata)
-    foglio = None
+    try:
+        consegne = consegne_della_giornata(giornata)
+    except Exception as e:
+        esito["errori"].append(f"schedine del sito non leggibili ({_errore_leggibile(e)})")
+        return esito
+    if not consegne:
+        return esito
+    try:
+        foglio = leggi_giocate_foglio()
+    except Exception as e:
+        esito["errori"].append(f"foglio Giocate non leggibile ({_errore_leggibile(e)})")
+        return esito
+
+    def confronta(nome, consegna):
+        diff = differenze_sito_foglio(consegna, foglio, giornata, partite_giornata)
+        if diff:
+            esito["diverse"][nome] = diff
+        else:
+            esito["uguali"].append(nome)
+
     for nome, consegna in sorted(consegne.items()):
         try:
             dati = json_da_consegna(consegna)
         except ValueError as e:
             esito["scartate"].append(f"{nome}: {e}")
             continue
+        if righe_schedina_esistente(foglio, nome, giornata):
+            confronta(nome, consegna)   # gia' nel foglio (foto o giro precedente): vale il foglio
+            continue
         try:
-            async with lock_salvataggio_schedina():
-                await asyncio.to_thread(scrivi_su_sheets_con_regole, nome, giornata, dati)
+            scrivi_su_sheets_con_regole(nome, giornata, dati)   # ricontrolla da sola prima di scrivere
             esito["importate"].append(nome)
             if any("quota" not in r for r in consegna.get("righe", [])):
                 esito["senza_quota"].append(nome)
         except SchedinaGiaPresente:
+            # un admin l'ha salvata dalla foto proprio adesso: si rilegge e si confronta
             try:
-                if foglio is None:
-                    foglio = await asyncio.to_thread(leggi_giocate_foglio)
-                diff = differenze_sito_foglio(consegna, foglio, giornata, partite_giornata)
+                foglio = leggi_giocate_foglio()
+                confronta(nome, consegna)
             except Exception as e:
                 esito["errori"].append(f"{nome}: gia' nel foglio, confronto non riuscito ({_errore_leggibile(e)})")
-                continue
-            if diff:
-                esito["diverse"][nome] = diff
-            else:
-                esito["uguali"].append(nome)
         except Exception as e:
             logging.error("Importazione schedina del sito di %s (G%s) fallita: %s", nome, giornata, _errore_leggibile(e))
             esito["errori"].append(f"{nome}: {_errore_leggibile(e)}")
     return esito
+
+
+async def importa_schedine_sito(giornata, partite_giornata):
+    """Scrive nel foglio le schedine del sito di quella giornata. Restituisce un
+    dict con importate, uguali, diverse {NOME: [differenze]}, senza_quota, scartate, errori.
+    Non solleva: un giocatore che fallisce non ferma gli altri. Tiene il lock dei
+    salvataggi per tutta la durata (pochi secondi): un admin che salva una foto aspetta."""
+    prima = memoria_mb()
+    try:
+        async with lock_salvataggio_schedina():
+            return await asyncio.to_thread(_importa_schedine_sito_bloccante, giornata, partite_giornata)
+    finally:
+        libera_memoria_al_sistema_operativo()
+        logging.info("Importazione schedine G%s: memoria %.0f MB -> %.0f MB dopo il rilascio", giornata, prima, memoria_mb())
 
 
 def testo_importazione(giornata, esito):
@@ -4103,6 +4148,44 @@ def testo_importazione(giornata, esito):
     return "\n".join(righe)
 
 
+async def esegui_importazione(context, giornata, partite, forza=False):
+    """Importa una giornata: freno ai tentativi, stato PRIMA dell'avviso (se il bot si
+    spegnesse mentre avvisa, al giro dopo la giornata risulta gia' fatta), avviso agli admin.
+    Restituisce True se la giornata e' finita (importata, anche con scartate), False se va riprovata."""
+    tentativi = tentativi_importazione(
+        await asyncio.to_thread(leggi_stato, CHIAVE_TENTATIVI_IMPORTAZIONE, ""), giornata)
+    if tentativi >= MAX_TENTATIVI_IMPORTAZIONE and not forza:
+        if _ultima_importazione.get("fermata") != giornata:
+            _ultima_importazione["fermata"] = giornata
+            await avvisa_admin(context, f"⛔ Importazione delle schedine del sito della Giornata {giornata} fermata: "
+                                        f"si e' interrotta {tentativi} volte. Controllate con /schedine G{giornata} chi "
+                                        f"manca nel foglio; per riprovare scrivete /importa G{giornata}.", parse_mode=None)
+        return False
+    try:
+        await asyncio.to_thread(scrivi_stato, CHIAVE_TENTATIVI_IMPORTAZIONE, f"{giornata}|{tentativi + 1}")
+    except Exception as e:
+        logging.warning("Contatore dei tentativi d'importazione non salvato: %s", e)
+
+    partite_giornata = [m for m in partite if m.get("matchday") == giornata]
+    esito = await importa_schedine_sito(giornata, partite_giornata)
+    finita = not esito["errori"]
+    if finita:
+        _ultima_importazione["giornata"] = giornata
+        try:
+            await asyncio.to_thread(scrivi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, giornata)
+            await asyncio.to_thread(scrivi_stato, CHIAVE_TENTATIVI_IMPORTAZIONE, "")
+        except Exception as e:
+            # Lo stato non e' mai piu' importante del lavoro: al peggio si rifa' un giro innocuo.
+            logging.warning("Stato importazione non salvato: %s", e)
+    if esito["importate"]:
+        programma_pubblicazione(context)
+    testo = testo_importazione(giornata, esito)
+    if forza or testo != _ultima_importazione["testo"]:
+        await avvisa_admin(context, testo, parse_mode=None)
+        _ultima_importazione["testo"] = testo
+    return finita
+
+
 async def task_importa_schedine_sito(context: ContextTypes.DEFAULT_TYPE):
     """Ogni 10 minuti: importa, in ordine, le giornate chiuse negli ultimi giorni
     e non ancora importate (anche piu' d'una, se un guasto ne ha lasciata
@@ -4121,24 +4204,43 @@ async def task_importa_schedine_sito(context: ContextTypes.DEFAULT_TYPE):
                          if sc <= adesso and adesso - sc < timedelta(days=GIORNI_RECUPERO_IMPORTAZIONE)
                          and g > fatta and g >= PRIMA_GIORNATA_DA_IMPORTARE)
         for giornata in da_fare:
-            partite_giornata = [m for m in partite if m.get("matchday") == giornata]
-            esito = await importa_schedine_sito(giornata, partite_giornata)
-            if esito["importate"]:
-                programma_pubblicazione(context)
-            testo = testo_importazione(giornata, esito)
-            if testo != _ultima_importazione["testo"]:
-                await avvisa_admin(context, testo, parse_mode=None)
-                _ultima_importazione["testo"] = testo
-            if esito["errori"]:
+            if not await esegui_importazione(context, giornata, partite):
                 break   # si riprova al giro dopo, sempre in ordine
-            _ultima_importazione["giornata"] = giornata
-            try:
-                await asyncio.to_thread(scrivi_stato, CHIAVE_SCHEDINE_SITO_IMPORTATE, giornata)
-            except Exception as e:
-                # Lo stato non e' mai piu' importante del lavoro: al peggio si rifa' un giro innocuo.
-                logging.warning("Stato importazione non salvato: %s", e)
     except Exception as e:
         logging.error("Importazione schedine del sito: errore inatteso: %s", _errore_leggibile(e))
+
+
+async def importa_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """/importa G11: rifa' subito l'importazione di una giornata gia' chiusa, anche se era
+    fermata dal freno o gia' fatta (e' innocuo: cio' che e' gia' nel foglio non si riscrive)."""
+    if not e_admin(update.effective_user.id): return
+    chi = update.effective_user.id
+    rispondi = lambda testo: avvisa_admin(context, testo, destinatari=chi, parse_mode=None)
+    argomenti = list(context.args or [])
+    if not argomenti or not re.fullmatch(r"[Gg]\d{1,2}", argomenti[0]):
+        await rispondi("Uso: /importa G11 (scrive nel foglio le schedine del sito di una giornata gia' chiusa)")
+        return
+    giornata = int(argomenti[0][1:])
+    if not pubblicazione_attiva():
+        await rispondi("ℹ️ Il collegamento con il sito non e' attivo (mancano le variabili Cloudflare).")
+        return
+    try:
+        partite = await asyncio.to_thread(partite_football_data)
+    except Exception as e:
+        await rispondi(f"❌ Non riesco a leggere il calendario da Football-Data: {_errore_leggibile(e)}")
+        return
+    scadenza = scadenze_schedine(partite).get(giornata)
+    if scadenza is None or scadenza > datetime.now(pytz.UTC):
+        await rispondi(f"🔒 La Giornata {giornata} non e' ancora chiusa: le schedine si importano dopo la scadenza.")
+        return
+    await rispondi(f"⏳ Importo le schedine del sito della Giornata {giornata}…")
+    await traccia_azione(update, context, f"ha avviato a mano l'importazione delle schedine del sito della Giornata {giornata}")
+    try:
+        await asyncio.to_thread(scrivi_stato, CHIAVE_TENTATIVI_IMPORTAZIONE, "")
+    except Exception as e:
+        logging.warning("/importa: contatore non azzerato: %s", e)
+    _ultima_importazione["fermata"] = None
+    await esegui_importazione(context, giornata, partite, forza=True)
 
 
 COMANDI_ADMIN = [
@@ -4151,6 +4253,7 @@ COMANDI_ADMIN = [
     ("password", "Nuova password di un giocatore per il sito"),
     ("correggi", "Correggi una schedina del sito (dopo la scadenza)"),
     ("schedine", "Vedi tutte le schedine consegnate dal sito"),
+    ("importa", "Rifai l'importazione delle schedine del sito (es. /importa G11)"),
 ]
 
 # Riservati all'owner: toccano una credenziale e cancellano dati.
@@ -4180,6 +4283,9 @@ async def post_init(application: Application):
             logging.warning("Non ho potuto impostare i comandi per l'admin %s: %s", admin_id, e)
 
 def main():
+    # Se il processo muore di colpo (segfault, abort), Python scrive nel log di Render
+    # dove si trovava ogni thread: il 06/11/2026 i riavvii non lasciavano nessuna traccia.
+    faulthandler.enable()
     # Se le variabili d'ambiente non ci sono (es. testing locale), il bot si ferma qui per evitare errori.
     if not TOKEN:
         logging.error("ERRORE: Variabile TELEGRAM_TOKEN non trovata. Impossibile avviare il bot.")
@@ -4303,6 +4409,7 @@ def main():
     app.add_handler(CommandHandler("password", password_command))
     app.add_handler(CommandHandler("correggi", correggi_command))
     app.add_handler(CommandHandler("schedine", schedine_command))
+    app.add_handler(CommandHandler("importa", importa_command))
     app.add_handler(ConversationHandler(
         entry_points=[CommandHandler("archiviastagione", archivia_stagione_command)],
         states={CONFERMA_ARCHIVIA_STAGIONE: [
