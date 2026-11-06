@@ -108,6 +108,20 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 06/11/2026 (notte) — Pagina admin sul sito per correggere le schedine
+
+**Richiesta dell'utente**: correzioni delle schedine piu' comode di `/correggi` scritto a mano.
+
+**Come funziona**: l'admin scrive `/admin` al bot e riceve un link personale (`/#admin=<codice>`, 12 ore). La pagina mostra le schedine del sito delle giornate chiuse (gia' pubbliche da `/api/consegne`) con, per ogni riga, quota esatta e pronostico modificabili, piu' la vincita. Ogni pulsante manda al Worker (`/api/admin/correggi`) la stessa correzione di `/correggi`; il Worker la passa al bot (`/admin/correggi` sul server Flask), che controlla il codice e la applica con `esegui_correggi` sul loop del bot (`asyncio.run_coroutine_threadsafe`, cosi' valgono il lock dei salvataggi e gli invii Telegram). Le risposte del bot compaiono nella pagina; gli altri admin ricevono l'avviso «... (dal sito)».
+
+**Scelte**:
+- il sito continua a non scrivere su Sheets: il Worker non legge e non scrive niente, scarta solo codici malformati e corpi troppo grandi (2 KB), per non svegliare il bot per niente;
+- nessun segreto condiviso Worker-bot da custodire: vale il codice del link, 192 bit; in KV c'e' solo l'impronta (`admin_sessione_<sha256>`) con id e nome, scade da sola; un admin tolto da `ADMIN_IDS` perde l'accesso anche con un link valido;
+- il codice sta in `sessionStorage` (sparisce chiudendo la scheda) e viene tolto dall'indirizzo appena letto;
+- `correggi_command` e' diventato un involucro di `esegui_correggi(update, context, argomenti, rispondi)`: un solo codice per Telegram e sito.
+
+**Test**: 27 nuovi lato bot (`tests/test_pagina_admin.py`, compreso un percorso completo sito -> foglio sul codice vero con un loop reale in un thread), 8 sul ponte del Worker (`worker/admin.test.ts`), 4 sul codice nel browser (`src/admin/api.test.ts`). Provata con Playwright a 390 px sulle API finte (`dev/mock-api.ts`, ora con le risposte admin): link -> codice tolto dall'indirizzo -> quota salvata -> risposta del bot mostrata; senza codice pagina riservata; ritorno al sito ok; nessun errore in console. Suite: 1158 Python, 150 sito.
+
 ### 06/11/2026 (notte) — Quota esatta dal bot; misure di memoria
 
 **Quota esatta**: `/correggi NOME [Gn] <riga> quota 1,85` scrive la quota vera di un evento; la stella (punti doppi) la segue da 3,50 in su. Prima dell'importazione cambia la copia del sito (KV), che `quota_per_foglio` porta nel foglio. **Dopo** l'importazione (il caso della G11, le cui schedine avevano solo la stella) era impossibile: `/correggi` rifiutava ogni correzione rimandando al foglio. Ora la quota esatta e' l'unica eccezione: si scrive SOLO la cella F della riga giusta (giocatore + giornata + partita riconosciuta con `abbina_partita`; se le candidate non sono esattamente una non si scrive niente), dentro `lock_salvataggio_schedina` e rileggendo il foglio subito prima; poi la copia KV; poi si ricalcola la giornata e si pubblica. Se KV fallisce dopo il foglio lo si dice cosi' (i punti sono giusti) e si ricalcola lo stesso. `/correggi NOME <riga> quota` senza numero accende/spegne la stella come prima, ma non su una riga che ha la quota esatta. 30 test in `tests/test_quota_esatta.py`, suite a 1131.

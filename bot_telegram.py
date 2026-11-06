@@ -21,7 +21,8 @@ from statistiche import (abbina_partita, abbina_partita_con_ordine, e_ritirato, 
 from datetime import time as dt_time, datetime, timedelta
 import pytz
 import threading
-from flask import Flask
+from flask import Flask, jsonify, request as richiesta_web
+from types import SimpleNamespace
 from PIL import Image
 from google import genai
 from google.genai import types
@@ -3920,8 +3921,16 @@ def testo_consegna(consegna):
 async def correggi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not e_admin(update.effective_user.id): return
     chi = update.effective_user.id
-    rispondi = lambda testo: avvisa_admin(context, testo, destinatari=chi, parse_mode=None)
-    argomenti = list(context.args or [])
+    await esegui_correggi(update, context, list(context.args or []),
+                          lambda testo: avvisa_admin(context, testo, destinatari=chi, parse_mode=None))
+
+
+async def esegui_correggi(update, context, argomenti, rispondi):
+    """Il cuore di /correggi, UNICO per il comando Telegram e per la pagina admin del sito:
+    stesse regole, stessa scrittura nel foglio, stesso avviso agli altri admin, stesso
+    ricalcolo. `rispondi(testo)` e' una coroutine che porta il testo a chi ha chiesto.
+    Restituisce la schedina corretta (dict), o None se non e' stato corretto niente."""
+    argomenti = list(argomenti)
     if not argomenti or argomenti[0].lower() not in GIOCATORI:
         await rispondi(ISTRUZIONI_CORREGGI + "\n\nGiocatori: " + ", ".join(g.upper() for g in GIOCATORI))
         return
@@ -4022,6 +4031,130 @@ async def correggi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             await rispondi(f"⚠️ Quota scritta nel foglio, ma il ricalcolo non e' partito ({_errore_leggibile(e)}): "
                            "rilancialo da Aggiorna Risultati.")
+    return nuova
+
+
+# ------------------------------------------
+# Pagina admin del sito (#admin): link personale da /admin, correzioni applicate QUI
+# ------------------------------------------
+# Il sito non scrive mai su Sheets (regola del progetto): la pagina manda la correzione
+# al Worker, il Worker la passa a questo bot (/admin/correggi) e il bot la applica con
+# esegui_correggi, cioe' con lo STESSO codice di /correggi. Nessun segreto condiviso da
+# custodire: il link contiene un codice casuale (192 bit) che vale 12 ore, e in KV ne sta
+# solo l'impronta SHA-256 con chi l'ha chiesto. Un admin tolto da ADMIN_IDS perde
+# l'accesso subito, anche con un link ancora valido.
+URL_SITO = "https://toto-amici.totoamici.workers.dev"
+DURATA_SESSIONE_ADMIN_S = 12 * 3600
+ATTESA_CORREZIONE_WEB_S = 120
+_RE_CODICE_ADMIN = re.compile(r"[A-Za-z0-9_-]{30,64}")
+_bot_attivo = {"app": None, "loop": None}   # impostati da post_init: il loop su cui gira il bot
+
+
+def chiave_sessione_admin(codice):
+    return "admin_sessione_" + hashlib.sha256(str(codice).encode("utf-8")).hexdigest()
+
+
+def sessione_admin(intestazione_authorization):
+    """{"id", "nome"} dell'admin a cui appartiene il codice «Bearer ...», o None.
+    None anche se il codice e' scaduto, malformato o se quell'admin non e' piu' admin."""
+    m = re.fullmatch(r"Bearer (" + _RE_CODICE_ADMIN.pattern + r")", str(intestazione_authorization or "").strip())
+    if not m:
+        return None
+    grezza = leggi_kv(chiave_sessione_admin(m.group(1)))
+    if not grezza:
+        return None
+    try:
+        dati = json.loads(grezza)
+        if not isinstance(dati, dict) or not e_admin(int(dati.get("id"))):
+            return None
+        return {"id": int(dati["id"]), "nome": str(dati.get("nome") or "Admin")}
+    except (ValueError, TypeError):
+        return None
+
+
+async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not e_admin(update.effective_user.id): return
+    chi = update.effective_user.id
+    rispondi = lambda testo: avvisa_admin(context, testo, destinatari=chi, parse_mode=None)
+    if not pubblicazione_attiva():
+        await rispondi("ℹ️ Il collegamento con il sito non e' attivo (mancano le variabili Cloudflare).")
+        return
+    codice = secrets.token_urlsafe(24)
+    dati = {"id": chi, "nome": nome_attore(update), "creata_il": datetime.now(pytz.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    try:
+        await asyncio.to_thread(scrivi_kv, chiave_sessione_admin(codice),
+                                json.dumps(dati, ensure_ascii=False).encode("utf-8"), DURATA_SESSIONE_ADMIN_S)
+    except Exception as e:
+        await rispondi(f"❌ Non riesco a preparare il link, riprova fra poco: {_errore_leggibile(e)}")
+        return
+    await rispondi("🔐 La tua pagina admin (vale 12 ore, e' solo tua: non inoltrarla):\n"
+                   f"{URL_SITO}/#admin={codice}\n\n"
+                   "Da li' correggi le schedine del sito (quota esatta, pronostico, vincita) con le stesse "
+                   "regole di /correggi. Per un link nuovo riscrivi /admin.")
+
+
+def _finto_update_web(sessione):
+    """Un «update» minimo per esegui_correggi/traccia_azione: chi ha agito, dal sito."""
+    utente = SimpleNamespace(id=sessione["id"], full_name=f"{sessione['nome']} (dal sito)",
+                             first_name=sessione["nome"])
+    return SimpleNamespace(effective_user=utente)
+
+
+def correzione_dal_sito(sessione, dati):
+    """Applica una correzione arrivata dalla pagina admin. Gira nel thread di Flask: il
+    lavoro vero va sul loop del bot (lock dei salvataggi, invio dei messaggi), e qui si
+    aspetta il risultato. Restituisce (stato_http, corpo_json)."""
+    app, loop = _bot_attivo["app"], _bot_attivo["loop"]
+    if app is None or loop is None:
+        return 503, {"errore": "Il bot si sta avviando: riprova fra un minuto."}
+    giocatore = str(dati.get("giocatore", "")).strip()
+    giornata = dati.get("giornata")
+    argomenti = dati.get("argomenti")
+    if (giocatore.lower() not in GIOCATORI or not isinstance(giornata, int) or not 1 <= giornata <= 38
+            or not isinstance(argomenti, list) or not 1 <= len(argomenti) <= 4
+            or not all(isinstance(a, str) and 0 < len(a) <= 30 and not a.isspace() for a in argomenti)):
+        return 400, {"errore": "Correzione non valida."}
+    messaggi = []
+
+    async def raccogli(testo):
+        messaggi.append(str(testo))
+    contesto = SimpleNamespace(bot=app.bot, job_queue=app.job_queue, application=app, user_data={})
+    lavoro = esegui_correggi(_finto_update_web(sessione), contesto, [giocatore, f"G{giornata}"] + argomenti, raccogli)
+    try:
+        nuova = asyncio.run_coroutine_threadsafe(lavoro, loop).result(timeout=ATTESA_CORREZIONE_WEB_S)
+    except Exception as e:
+        logging.error("Correzione dal sito non riuscita: %s", e)
+        return 500, {"errore": "La correzione non e' andata a buon fine: riprova, o usa /correggi dal bot.",
+                     "messaggi": messaggi}
+    return 200, {"corretta": nuova is not None, "messaggi": messaggi, "consegna": nuova}
+
+
+@app_web.route("/admin/chi-sono", methods=["POST"])
+def web_admin_chi_sono():
+    try:
+        sessione = sessione_admin(richiesta_web.headers.get("Authorization"))
+    except Exception as e:
+        logging.warning("Pagina admin: sessione non verificabile (%s)", e)
+        return jsonify(errore="Non riesco a verificare il link: riprova fra poco."), 503
+    if sessione is None:
+        return jsonify(errore="Link non valido o scaduto: scrivi /admin al bot per averne uno nuovo."), 401
+    return jsonify(nome=sessione["nome"])
+
+
+@app_web.route("/admin/correggi", methods=["POST"])
+def web_admin_correggi():
+    try:
+        sessione = sessione_admin(richiesta_web.headers.get("Authorization"))
+    except Exception as e:
+        logging.warning("Pagina admin: sessione non verificabile (%s)", e)
+        return jsonify(errore="Non riesco a verificare il link: riprova fra poco."), 503
+    if sessione is None:
+        return jsonify(errore="Link non valido o scaduto: scrivi /admin al bot per averne uno nuovo."), 401
+    dati = richiesta_web.get_json(silent=True)
+    if not isinstance(dati, dict):
+        return jsonify(errore="Correzione non valida."), 400
+    stato, corpo = correzione_dal_sito(sessione, dati)
+    return jsonify(corpo), stato
 
 
 # ------------------------------------------
@@ -4437,6 +4570,7 @@ COMANDI_ADMIN = [
     ("pubblica", "Pubblica subito lo snapshot per il sito nuovo"),
     ("password", "Nuova password di un giocatore per il sito"),
     ("correggi", "Correggi una schedina del sito (dopo la scadenza)"),
+    ("admin", "Link alla pagina admin del sito (correzioni comode)"),
     ("schedine", "Vedi tutte le schedine consegnate dal sito"),
     ("importa", "Rifai l'importazione delle schedine del sito (es. /importa G11)"),
 ]
@@ -4457,6 +4591,7 @@ async def post_init(application: Application):
     """
     # Per tutti gli altri nessun comando nel menu: chi non e' admin non deve vedere
     # nemmeno i nomi dei comandi (verifica di conformita' del 05/11/2026, punto 19).
+    _bot_attivo.update(app=application, loop=asyncio.get_running_loop())
     await application.bot.delete_my_commands()
     for admin_id in ADMIN_IDS:
         comandi = COMANDI_OWNER if e_owner(admin_id) else COMANDI_ADMIN
@@ -4593,6 +4728,7 @@ def main():
     app.add_handler(CommandHandler("pubblica", pubblica_command))
     app.add_handler(CommandHandler("password", password_command))
     app.add_handler(CommandHandler("correggi", correggi_command))
+    app.add_handler(CommandHandler("admin", admin_command))
     app.add_handler(CommandHandler("schedine", schedine_command))
     app.add_handler(CommandHandler("importa", importa_command))
     app.add_handler(ConversationHandler(

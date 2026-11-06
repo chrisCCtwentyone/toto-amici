@@ -1,6 +1,7 @@
 import { consumaBudget, riduciPartite, validaGiornata } from "./live";
 import { leggiConGemini } from "./foto";
 import { svegliaBot } from "./sveglia";
+import { inoltraAlBot, PERCORSI_ADMIN, type PercorsoAdmin } from "./admin";
 import {
   erroriSchedina, improntaPassword, leggiInvio, normalizzaPassword, type Consegna, type GiornataAperta,
 } from "./schedina";
@@ -303,6 +304,11 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
+
+    if (url.pathname in PERCORSI_ADMIN) {
+      // Pagina admin: solo ponte verso il bot, che controlla il link e applica (worker/admin.ts).
+      return inoltraAlBot(request, url.pathname as PercorsoAdmin);
+    }
 
     if (url.pathname === "/api/schedina") {
       if (request.method !== "POST") {

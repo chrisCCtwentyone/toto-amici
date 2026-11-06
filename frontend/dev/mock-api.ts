@@ -46,6 +46,15 @@ function liveFinto(partite: PartitaMin[], giornata: number, adesso: number) {
     });
 }
 
+function schedinaAdminFinta(giornata: number) {
+  const partite = ["Venezia-Udinese", "Cagliari-Frosinone", "Torino-Lecce", "Parma-Bologna", "Roma-Sassuolo", "Napoli-Lazio", "Monza-Atalanta", "Genoa-Milan", "Inter-Como", "Fiorentina-Juventus"];
+  const pron = ["UNDER_2.5", "12", "1", "12", "1", "OVER_2.5", "OVER_2.5", "2", "1", "2+GOAL"];
+  return {
+    giocatore: "PAOLO", giornata, vincita: 1442.78, consegnata_il: "2026-11-06T19:30:00Z",
+    righe: partite.map((p, i) => ({ partita_id: 100 + i, partita: p, pronostico: pron[i]!, quota_alta: i === 9, quota: undefined as number | undefined })),
+  };
+}
+
 export function apiFinte(): Plugin {
   return {
     name: "toto-api-finte",
@@ -63,7 +72,25 @@ export function apiFinte(): Plugin {
             partite: squadre.map((n, i) => ({ id: i + 1, casa: n.split("-")[0], ospite: n.split("-")[1], inizio_il: sc })),
           });
         }
-        if (url.pathname === "/api/consegne") return json(res, { giornata: 12, chiusa: false, consegnate: [] });
+        if (url.pathname === "/api/consegne") {
+          const g = Number(url.searchParams.get("giornata"));
+          if (g >= 12) return json(res, { giornata: 12, chiusa: false, consegnate: [] });
+          return json(res, { giornata: g, chiusa: true, schedine: [schedinaAdminFinta(g)] });
+        }
+        // Pagina admin (#admin=...): qualunque codice ben formato vale; la correzione torna applicata.
+        if (url.pathname === "/api/admin/chi-sono" && req.method === "POST") return json(res, { nome: "Silvio" });
+        if (url.pathname === "/api/admin/correggi" && req.method === "POST") {
+          let corpo = "";
+          req.on("data", (c) => (corpo += c));
+          req.on("end", () => {
+            const { giornata, argomenti } = JSON.parse(corpo) as { giornata: number; argomenti: string[] };
+            const s = schedinaAdminFinta(giornata);
+            if (argomenti[1] === "quota") s.righe[Number(argomenti[0]) - 1]!.quota = Number(argomenti[2]!.replace(",", "."));
+            setTimeout(() => json(res, { corretta: true, consegna: s,
+              messaggi: [`✅ Corretto: riga ${argomenti[0]}: ${argomenti.slice(1).join(" ")} (foglio Giocate, riga 1712)`, "🔄 Punti della Giornata ricalcolati con la nuova quota."] }), 600);
+          });
+          return;
+        }
         if (url.pathname === "/api/leggi-foto" && req.method === "POST") {
           req.resume();
           const errore = String(req.headers.referer ?? "").includes("devFoto=errore");
