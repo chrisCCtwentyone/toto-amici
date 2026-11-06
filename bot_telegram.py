@@ -4116,13 +4116,18 @@ async def importa_schedine_sito(giornata, partite_giornata):
     dict con importate, uguali, diverse {NOME: [differenze]}, senza_quota, scartate, errori.
     Non solleva: un giocatore che fallisce non ferma gli altri. Tiene il lock dei
     salvataggi per tutta la durata (pochi secondi): un admin che salva una foto aspetta."""
+    # Rilascio anche PRIMA: con /importa G11 il 06/11 il bot partiva gia' da 384 MB su 512,
+    # memoria tenuta dalle arene dei thread delle chiamate precedenti.
+    libera_memoria_al_sistema_operativo()
     prima = memoria_mb()
     try:
         async with lock_salvataggio_schedina():
             return await asyncio.to_thread(_importa_schedine_sito_bloccante, giornata, partite_giornata)
     finally:
+        durante = memoria_mb()
         libera_memoria_al_sistema_operativo()
-        logging.info("Importazione schedine G%s: memoria %.0f MB -> %.0f MB dopo il rilascio", giornata, prima, memoria_mb())
+        logging.info("Importazione schedine G%s: memoria %.0f MB -> %.0f MB -> %.0f MB dopo il rilascio (picco del processo %.0f MB)",
+                     giornata, prima, durante, memoria_mb(), memoria_picco_mb())
 
 
 def testo_importazione(giornata, esito):
