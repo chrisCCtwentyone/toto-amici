@@ -1383,6 +1383,7 @@ CHIAVE_ULTIMO_AUTO_UPDATE = "ultimo_auto_update"
 CHIAVE_AVVISI_SNAPSHOT = "avvisi_snapshot"  # impronta degli avvisi gia' mandati agli admin (Fase 1B)
 CHIAVE_SCHEDINE_SITO_IMPORTATE = "schedine_sito_importate"  # ultima giornata le cui schedine del sito sono nel foglio
 CHIAVE_TENTATIVI_IMPORTAZIONE = "importazione_tentativi"    # "G|n": importazioni iniziate e non finite (freno ai riavvii)
+CHIAVE_RISULTATI_MANUALI = "risultati_manuali"  # JSON {"11": [{casa, ospite, gol_casa, gol_ospite}]}: risultati inseriti a mano
 
 
 def leggi_stato(chiave, default=None, service=None):
@@ -1502,7 +1503,8 @@ def archivia_stagione(etichetta):
     _avvisi_visti = None
     # Idem per l'importazione delle schedine del sito: la Giornata 1 dell'anno dopo non e' gia' importata.
     for chiave in (CHIAVE_ULTIMO_RIEPILOGO, CHIAVE_ULTIMO_AUTO_UPDATE, CHIAVE_AVVISI_SNAPSHOT,
-                   CHIAVE_SCHEDINE_SITO_IMPORTATE, CHIAVE_TENTATIVI_IMPORTAZIONE):
+                   CHIAVE_SCHEDINE_SITO_IMPORTATE, CHIAVE_TENTATIVI_IMPORTAZIONE,
+                   CHIAVE_RISULTATI_MANUALI):  # la Giornata 11 dell'anno dopo e' un'altra partita
         try:
             scrivi_stato(chiave, "")
         except Exception as e:
@@ -1615,7 +1617,7 @@ def id_foglio_giocate(service):
     return _id_foglio_giocate_cache
 
 
-def esegui_calcolo_risultati(giornata, matches_api=None):
+def esegui_calcolo_risultati(giornata, matches_api=None, manuali_extra=None):
     """Se matches_api non e' fornita, la scarica da Football-Data come sempre.
     Un chiamante puo' passarla gia' pronta (es. applica_risultato_manuale) per
     forzare il risultato di una partita specifica senza duplicare tutta la logica
@@ -1625,6 +1627,13 @@ def esegui_calcolo_risultati(giornata, matches_api=None):
         url = f"https://api.football-data.org/v4/competitions/SA/matches?matchday={giornata}"
         try: matches_api = richiedi_con_retry(url, headers={"X-Auth-Token": FOOTBALL_DATA_KEY}).json().get("matches", [])
         except: return "Errore di connessione a Football-Data API."
+
+    # I risultati inseriti a mano valgono a OGNI calcolo, non solo in quello lanciato
+    # dall'admin: il 06/11/2026 il 2-1 di Venezia-Udinese non ha raggiunto 6 schedine
+    # del sito entrate nel foglio dopo, e il «Ricalcola» successivo (Football-Data
+    # ancora senza il risultato) le ha lasciate IN CORSO.
+    # `manuali_extra` (il risultato appena inserito) va in fondo: a parita' di partita vince lui.
+    matches_api = applica_risultati_manuali(matches_api, leggi_risultati_manuali(giornata, service) + list(manuali_extra or []))
 
     if not matches_api: return "Nessuna partita trovata per questa giornata."
 
@@ -1772,35 +1781,91 @@ def esegui_calcolo_risultati(giornata, matches_api=None):
     logging.info(f"Calcolo G.{giornata} completato: memoria {prima:.0f} MB -> {memoria_mb():.0f} MB dopo il rilascio")
     return report
 
+def leggi_risultati_manuali(giornata, service=None):
+    """Risultati inseriti a mano per quella giornata (lista, anche vuota).
+
+    Non solleva mai: se il foglio Stato non si legge o il valore e' rovinato, si
+    va avanti con Football-Data come prima (le righe gia' chiuse restano protette
+    da `gia_finalizzato`)."""
+    try:
+        tutti = json.loads(leggi_stato(CHIAVE_RISULTATI_MANUALI, "{}", service=service) or "{}")
+        risultati = tutti.get(str(int(giornata)), []) if isinstance(tutti, dict) else []
+        return [r for r in risultati
+                if isinstance(r, dict) and r.get("casa") and r.get("ospite")
+                and isinstance(r.get("gol_casa"), int) and isinstance(r.get("gol_ospite"), int)]
+    except Exception as e:
+        logging.warning("Risultati manuali G%s non leggibili (%s): uso solo Football-Data", giornata, e)
+        return []
+
+
+def salva_risultato_manuale(giornata, casa_nome, ospite_nome, gol_casa, gol_ospite, service=None):
+    """Memorizza il risultato nel foglio Stato. Reinserire la stessa partita lo sostituisce
+    (cosi' un errore di battitura si corregge rimettendo il risultato giusto)."""
+    try:
+        tutti = json.loads(leggi_stato(CHIAVE_RISULTATI_MANUALI, "{}", service=service) or "{}")
+        if not isinstance(tutti, dict):
+            tutti = {}
+    except ValueError:
+        tutti = {}
+    chiave = str(int(giornata))
+    altri = [r for r in tutti.get(chiave, []) if isinstance(r, dict)
+             and not (r.get("casa") == casa_nome and r.get("ospite") == ospite_nome)]
+    tutti[chiave] = altri + [{"casa": casa_nome, "ospite": ospite_nome,
+                              "gol_casa": int(gol_casa), "gol_ospite": int(gol_ospite)}]
+    scrivi_stato(CHIAVE_RISULTATI_MANUALI, json.dumps(tutti, ensure_ascii=False, separators=(",", ":")), service=service)
+
+
+def applica_risultati_manuali(matches, manuali):
+    """Le partite di Football-Data con i risultati manuali al posto dei loro.
+
+    La partita giusta si trova per nome ESATTO (i nomi vengono dall'elenco di
+    Football-Data mostrato all'admin) e se ne tiene una copia con tutti i campi
+    (shortName, id, orario): cambiano solo stato e punteggio, cosi' l'abbinamento
+    dei nomi del foglio funziona come per un risultato vero. Se la partita non c'e'
+    (Football-Data non ha risposto) se ne aggiunge una minima, come si e' sempre fatto.
+    Il risultato manuale vince anche su un FINISHED di Football-Data: e' una scelta
+    esplicita dell'admin, e Football-Data a volte tiene per ore un punteggio sbagliato
+    (Parma-Torino, 19/10/2026)."""
+    if not manuali:
+        return matches
+    risultato = list(matches or [])
+    for r in manuali:
+        punteggio = {"home": r["gol_casa"], "away": r["gol_ospite"]}
+        for i, m in enumerate(risultato):
+            if (m.get("homeTeam") or {}).get("name") == r["casa"] and (m.get("awayTeam") or {}).get("name") == r["ospite"]:
+                risultato[i] = {**m, "status": "FINISHED", "score": {**(m.get("score") or {}), "fullTime": punteggio}}
+                break
+        else:
+            risultato.append({
+                "homeTeam": {"name": r["casa"], "shortName": r["casa"]},
+                "awayTeam": {"name": r["ospite"], "shortName": r["ospite"]},
+                "status": "FINISHED",
+                "score": {"fullTime": punteggio},
+            })
+    return risultato
+
+
 def applica_risultato_manuale(giornata, casa_nome, ospite_nome, gol_casa, gol_ospite):
     """Inserisce a mano il risultato di UNA partita (quando Football-Data non lo
-    riporta correttamente) senza perdere lo stato delle altre partite della
-    stessa giornata: scarica comunque l'elenco reale delle partite (serve per non
-    toccare quelle gia' segnate correttamente altrove) e sostituisce solo quella
-    indicata con il risultato forzato, poi riusa esegui_calcolo_risultati cosi'
-    com'e' — stessa logica, stessa protezione anti-regressione, nessuna scorciatoia."""
+    riporta correttamente), lo MEMORIZZA nel foglio Stato e ricalcola la giornata
+    con esegui_calcolo_risultati cosi' com'e' — stessa logica, stessa protezione
+    anti-regressione, nessuna scorciatoia.
+
+    Memorizzato perche' deve valere anche nei calcoli successivi (job automatico,
+    «Ricalcola», schedine del sito importate dopo). Regola dello stato persistente:
+    se il foglio Stato non si scrive, il risultato si applica lo stesso, come prima."""
+    try:
+        salva_risultato_manuale(giornata, casa_nome, ospite_nome, gol_casa, gol_ospite)
+    except Exception as e:
+        logging.error("Risultato manuale G%s %s-%s non memorizzato (vale solo per questo calcolo): %s",
+                      giornata, casa_nome, ospite_nome, e)
     url = f"https://api.football-data.org/v4/competitions/SA/matches?matchday={giornata}"
     try:
         matches_reali = richiedi_con_retry(url, headers={"X-Auth-Token": FOOTBALL_DATA_KEY}).json().get("matches", [])
     except Exception:
         matches_reali = []
-
-    match_forzato = {
-        "homeTeam": {"name": casa_nome, "shortName": casa_nome},
-        "awayTeam": {"name": ospite_nome, "shortName": ospite_nome},
-        "status": "FINISHED",
-        "score": {"fullTime": {"home": gol_casa, "away": gol_ospite}}
-    }
-    matches_finali = [
-        m for m in matches_reali
-        if not (
-            casa_nome.lower() in str(m.get("homeTeam", {}).get("name", "")).lower()
-            and ospite_nome.lower() in str(m.get("awayTeam", {}).get("name", "")).lower()
-        )
-    ]
-    matches_finali.append(match_forzato)
-
-    return esegui_calcolo_risultati(giornata, matches_api=matches_finali)
+    manuale = [{"casa": casa_nome, "ospite": ospite_nome, "gol_casa": int(gol_casa), "gol_ospite": int(gol_ospite)}]
+    return esegui_calcolo_risultati(giornata, matches_api=matches_reali, manuali_extra=manuale)
 
 # ==========================================
 # GESTIONE TELEGRAM E MENU CON PULSANTE KEY
@@ -2613,6 +2678,7 @@ async def ricevi_risultato_manuale(update: Update, context: ContextTypes.DEFAULT
     await update.message.reply_text(
         f"⚠️ Stai per registrare:\n\n**{casa} {gol_casa} - {gol_ospite} {ospite}**\n📅 Giornata {giornata}\n\n"
         f"Verranno segnate tutte le schedine con questa partita ancora IN CORSO. Le partite di questa giornata già segnate non verranno toccate.\n\n"
+        f"Il risultato resta memorizzato: vale anche per i ricalcoli e per le schedine del sito importate dopo. Se sbagli, reinseriscilo giusto.\n\n"
         f"Confermi?",
         reply_markup=InlineKeyboardMarkup(kb), parse_mode='Markdown'
     )

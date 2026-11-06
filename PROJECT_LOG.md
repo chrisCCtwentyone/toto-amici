@@ -108,6 +108,20 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 06/11/2026 (sera) — Il risultato inserito a mano ora resta memorizzato
+
+**Sintomo**: dopo la correzione delle righe senza quota e un «Ricalcola», Venezia-Udinese risultava ancora IN CORSO per le 6 schedine del sito; si sono colorate solo reinserendo a mano il 2-1.
+
+**Causa**: `applica_risultato_manuale` usava il risultato solo dentro quella chiamata. Alle 22:39 le 6 schedine non entravano nel calcolo (vedi la voce sotto); il ricalcolo successivo usava Football-Data, che non aveva ancora il risultato. Le 10 righe gia' chiuse erano protette da `gia_finalizzato`, le altre no. Sarebbe successo con qualunque schedina entrata nel foglio dopo un risultato manuale.
+
+**Correzione**: il risultato manuale si salva nel foglio `Stato` (chiave `risultati_manuali`, JSON per giornata) e `esegui_calcolo_risultati` lo applica a OGNI calcolo (job automatico, «Ricalcola», importazione). Scelte:
+- vince anche su un FINISHED di Football-Data: e' una decisione esplicita dell'admin e Football-Data a volte tiene un punteggio sbagliato per ore (Parma-Torino, 19/10). Reinserire la stessa partita sostituisce il valore, cosi' un errore di battitura si corregge; l'admin lo legge nel messaggio di conferma;
+- la partita di Football-Data si copia intera e cambiano solo stato e punteggio (prima si sostituiva con una partita minima senza `shortName`, che reggeva solo grazie all'abbinamento per prefisso);
+- se il foglio `Stato` non si legge o non si scrive, il risultato vale comunque per quel calcolo, come prima; il risultato appena inserito vince su uno vecchio salvato;
+- chiave azzerata in `archivia_stagione()`.
+
+15 test nuovi in `tests/test_risultati_manuali.py`, suite a 1101. Il 2-1 di Venezia-Udinese non e' memorizzato (inserito prima di questa versione): non serve, le righe sono gia' chiuse e protette.
+
 ### 06/11/2026 — Le schedine del sito non venivano calcolate: righe senza quota scartate
 
 **Sintomo**: Venezia 2-1 Udinese (G11) inserita a mano da Salvatore alle 21:39 UTC; nel Confronto Giocate 10 schedine su 16 colorate, 6 no (DARIO, GIOVANNI, MICHELE, MIRKO, NICO, SIRACUSA).
