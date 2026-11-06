@@ -2,6 +2,13 @@
 
 Punto d'ingresso rapido per Claude Code su questo repo. Per l'architettura completa, il changelog per sessione e i TODO aggiornati, leggi sempre **[PROJECT_LOG.md](PROJECT_LOG.md)** — è la memoria persistente del progetto e va aggiornata dopo ogni sessione di sviluppo.
 
+## ⏰ PROMEMORIA PER L'UTENTE — dillo SUBITO, nel primo messaggio della sessione
+L'utente l'ha chiesto il 06/11/2026: appena apre Claude Code dal PC, prima di qualunque altra cosa, ricordagli questi punti. Togli questa sezione (o le singole voci) solo quando l'utente conferma che sono fatti.
+1. **Pubblicare la pagina admin del sito**: il codice è su GitLab (commit `56000e2`) e il lato bot è già online, ma il sito no (dalla sessione cloud mancava il permesso Cloudflare). Dal PC: `git pull`, poi `bash scripts/pubblica.sh` (serve `wrangler login`). Poi provarla: `/admin` al bot e aprire il link.
+2. **Revocare il token GitLab** `claude-toto-amici`, incollato in chat il 06/11: https://gitlab.com/-/user_settings/personal_access_tokens
+3. **Parlare del bot su Cloudflare**: piano a tappe in `PROJECT_LOG.md`, sezione TODO (priorità alta). Prima tappa proposta: nucleo del calcolo in TypeScript con test differenziali contro il Python.
+4. (Facoltativo) **Riallineare GitHub** a GitLab, che è avanti di diversi giorni: `git push <remote-github> main:rilascio-3.0`.
+
 ## Cos'è il progetto
 Torneo di pronostici Serie A tra amici. Due componenti in produzione:
 - **Sito (dal 04/10/2026, Toto-Amici 3.0)**: `frontend/` — React statico su Cloudflare Workers (https://toto-amici.totoamici.workers.dev), legge lo snapshot che il bot pubblica su Cloudflare KV; si pubblica con `npx wrangler deploy` da `frontend/`. Schema in `restyling/snapshot-schema.md`, guida in `frontend/GUIDA-SCHEDE.md`. `app.py` (Streamlit su Render) ora è solo una pagina che rimanda al sito nuovo: le regole qui sotto su Streamlit valgono solo se lo si riattiva.
