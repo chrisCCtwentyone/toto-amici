@@ -3775,7 +3775,9 @@ ISTRUZIONI_CORREGGI = (
     "Correzioni delle schedine del sito (solo dopo la scadenza):\n"
     "/correggi NOME  -> mostra la schedina, righe numerate\n"
     "/correggi NOME vincita 150,50  -> cambia la vincita potenziale\n"
-    "/correggi NOME 3 quota  -> accende/spegne la stella quota >= 3,50 della riga 3\n"
+    "/correggi NOME 3 quota 1,85  -> scrive la quota esatta della riga 3 (la stella si accende da sola da 3,50 in su; "
+    "vale anche dopo che la schedina e' entrata nel foglio Google)\n"
+    "/correggi NOME 3 quota  -> accende/spegne la stella quota >= 3,50 della riga 3 (solo se la riga non ha la quota esatta)\n"
     "/correggi NOME 3 X  -> cambia il pronostico della riga 3 (1, X, 2, 1X, X2, 12, Over, Under, GG, NG, Pari, Dispari, 1+Over...)\n"
     "Vale l'ultima giornata chiusa; per un'altra aggiungi G10 dopo il nome."
 )
@@ -3791,6 +3793,52 @@ def pronostico_da_admin(testo):
         ok = len(parti) == 2 and parti[0] in _COMBO_FISSE and parti[1] in _COMBO_VARIABILI
         return p if ok else None
     return p if p in _CATEGORIA_PER_PRONOSTICO else None
+
+
+SOGLIA_QUOTA_ALTA = 3.50  # regolamento: da 3,50 in su i punti raddoppiano (calcola_punteggio_partita)
+
+
+def _quota_esatta(q):
+    return isinstance(q, (int, float)) and not isinstance(q, bool) and q > 0
+
+
+def quota_da_admin(testo):
+    """Quota scritta dall'admin («1,85», «1.85», «12») -> float a 2 decimali, o None.
+    Formato italiano letto con estrai_numero (mai float(x.replace(',', '.'))).
+    Una quota vera sta fra 1,01 e 1000: fuori e' un errore di battitura."""
+    if not re.fullmatch(r"\s*\d{1,4}(?:[.,]\d{1,2})?\s*", str(testo)):
+        return None
+    valore = round(estrai_numero(testo), 2)
+    return valore if 1.01 <= valore <= 1000 else None
+
+
+def riga_prima_stella(quota_prima, consegna, indice):
+    """La riga aveva solo la stella (consegna fatta prima che il sito chiedesse la quota)?"""
+    if _quota_esatta(quota_prima):
+        return False
+    righe = consegna.get("righe", [])
+    return 1 <= indice <= len(righe) and bool(righe[indice - 1].get("quota_alta"))
+
+
+def e_correzione_quota_esatta(argomenti):
+    """«3 quota 1,85»: l'unica correzione ammessa anche dopo l'importazione nel foglio."""
+    return len(argomenti) >= 3 and argomenti[0].isdigit() and argomenti[1].lower() == "quota"
+
+
+def riga_foglio_della_partita(righe_giocate, giocatore, giornata, partita_id, partite_giornata):
+    """Numero di riga del foglio (1 = intestazione) della riga di quel giocatore, in quella
+    giornata, per QUELLA partita. La partita si riconosce solo con abbina_partita; se le righe
+    trovate non sono esattamente una solleva ValueError: mai scrivere su una riga indovinata."""
+    trovate = []
+    for numero in righe_schedina_esistente(righe_giocate, giocatore, giornata):
+        riga = righe_giocate[numero - 1]
+        partita = abbina_partita(riga[2] if len(riga) > 2 else "", partite_giornata)
+        if partita and partita.get("id") == partita_id:
+            trovate.append(numero)
+    if len(trovate) != 1:
+        raise ValueError(f"nel foglio trovo {len(trovate)} righe di {str(giocatore).upper()} per questa partita "
+                         "(ne serve esattamente una): correggi la quota direttamente nel foglio Giocate")
+    return trovate[0]
 
 
 def applica_correzione(consegna, argomenti):
@@ -3811,7 +3859,19 @@ def applica_correzione(consegna, argomenti):
         if not 1 <= indice <= len(righe):
             raise ValueError(f"Riga {indice} inesistente: le righe vanno da 1 a {len(righe)}.")
         riga = righe[indice - 1]
+        if argomenti[1].lower() == "quota" and len(argomenti) >= 3:
+            valore = quota_da_admin(" ".join(argomenti[2:]))
+            if valore is None:
+                raise ValueError("Quota non valida: scrivi per esempio /correggi NOME 3 quota 1,85 (fra 1,01 e 1000)")
+            prima = riga.get("quota")
+            riga["quota"] = valore
+            riga["quota_alta"] = valore >= SOGLIA_QUOTA_ALTA
+            testo_prima = quota_per_foglio({"quota": prima}) or ("3,50 (solo stella)" if riga_prima_stella(prima, consegna, indice) else "nessuna")
+            return nuova, f"riga {indice} ({riga.get('partita', '?')}): quota {testo_prima} -> {quota_per_foglio(riga)}"
         if argomenti[1].lower() in ("quota", "stella", "3.50", "3,50"):
+            if _quota_esatta(riga.get("quota")):
+                raise ValueError(f"La riga {indice} ha la quota esatta {quota_per_foglio(riga)}: la stella la decide lei. "
+                                 f"Per cambiarla scrivi /correggi NOME {indice} quota <nuova quota>")
             riga["quota_alta"] = not riga.get("quota_alta")
             stato = "accesa" if riga["quota_alta"] else "spenta"
             return nuova, f"riga {indice} ({riga.get('partita', '?')}): stella quota >= 3,50 {stato}"
@@ -3907,27 +3967,61 @@ async def correggi_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await rispondi(f"❌ Non riesco a controllare il foglio Google, riprova fra poco: {_errore_leggibile(e)}")
         return
-    if righe_foglio:
+    if righe_foglio and not e_correzione_quota_esatta(argomenti):
         await rispondi(f"ℹ️ La schedina di {nome} della Giornata {giornata} e' gia' nel foglio Google "
                        f"(Giocate, righe {righe_foglio[0]}-{righe_foglio[-1]}): i punti si calcolano da li', "
-                       "quindi correggila direttamente nel foglio.")
+                       "quindi correggila direttamente nel foglio. Dal bot si puo' ancora cambiare la quota esatta: "
+                       f"/correggi {nome} G{giornata} <riga> quota <quota>")
         return
     try:
         nuova, descrizione = applica_correzione(consegna, argomenti)
     except ValueError as e:
         await rispondi(f"⚠️ {e}")
         return
+    if righe_foglio:
+        # Gia' nel foglio: i punti si calcolano da li', quindi la quota va PRIMA nel foglio
+        # (dentro il lock dei salvataggi, rileggendo il foglio subito prima di scrivere),
+        # poi nella copia del sito, poi si ricalcola la giornata.
+        riga = nuova["righe"][int(argomenti[0]) - 1]
+        try:
+            partite_giornata = [m for m in await asyncio.to_thread(partite_football_data)
+                                if m.get("matchday") == giornata]
+            async with lock_salvataggio_schedina():
+                numero = riga_foglio_della_partita(await asyncio.to_thread(leggi_giocate_foglio), nome, giornata,
+                                                   riga.get("partita_id"), partite_giornata)
+                await asyncio.to_thread(scrivi_quota_nel_foglio, numero, quota_per_foglio(riga))
+        except ValueError as e:
+            await rispondi(f"⚠️ Quota NON cambiata: {e}")
+            return
+        except Exception as e:
+            await rispondi(f"❌ Quota NON cambiata, il foglio Google non risponde: {_errore_leggibile(e)}")
+            return
+        descrizione += f" (foglio Giocate, riga {numero})"
     nuova.setdefault("correzioni", []).append({
         "il": adesso.strftime("%Y-%m-%dT%H:%M:%SZ"), "da": nome_attore(update), "cosa": descrizione})
     corpo = json.dumps(nuova, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     try:
         await asyncio.to_thread(scrivi_kv, chiave, corpo, DURATA_CONSEGNA_S)
     except Exception as e:
-        await rispondi(f"❌ Correzione non salvata, riprova fra poco: {_errore_leggibile(e)}")
-        return
-    await rispondi(f"✅ Corretto: {descrizione}\n(sul sito entro qualche minuto)\n\n" + testo_consegna(nuova))
+        if not righe_foglio:
+            await rispondi(f"❌ Correzione non salvata, riprova fra poco: {_errore_leggibile(e)}")
+            return
+        # Il foglio (da cui si calcolano i punti) e' gia' corretto: lo si dice, e si ricalcola lo stesso.
+        await rispondi(f"⚠️ Quota scritta nel foglio Giocate, ma la copia sul sito non si e' aggiornata "
+                       f"({_errore_leggibile(e)}): i punti sono giusti, il sito mostra ancora la quota vecchia.")
+    else:
+        await rispondi(f"✅ Corretto: {descrizione}\n(sul sito entro qualche minuto)\n\n" + testo_consegna(nuova))
     await traccia_azione(update, context, f"ha corretto la schedina dal sito di {escape_markdown(nome)} "
                                           f"(Giornata {giornata}): {escape_markdown(descrizione)}")
+    if righe_foglio:
+        # La quota decide i punti doppi: si ricalcola subito, come dopo un risultato manuale.
+        try:
+            await asyncio.to_thread(esegui_calcolo_risultati, giornata)
+            programma_pubblicazione(context)
+            await rispondi(f"🔄 Punti della Giornata {giornata} ricalcolati con la nuova quota.")
+        except Exception as e:
+            await rispondi(f"⚠️ Quota scritta nel foglio, ma il ricalcolo non e' partito ({_errore_leggibile(e)}): "
+                           "rilancialo da Aggiorna Risultati.")
 
 
 # ------------------------------------------
@@ -3959,6 +4053,16 @@ def consegne_della_giornata(giornata):
         if grezza is not None:
             trovate[g.upper()] = json.loads(grezza)
     return trovate
+
+
+def scrivi_quota_nel_foglio(numero_riga, quota_testo):
+    """Scrive SOLO la cella Quota (colonna F) di una riga di Giocate, come la scrive
+    l'importazione («1,85», USER_ENTERED). Il numero di riga va trovato subito prima,
+    dentro lock_salvataggio_schedina, con riga_foglio_della_partita."""
+    connetti_sheets().spreadsheets().values().update(
+        spreadsheetId=SPREADSHEET_ID, range=f"Giocate!F{int(numero_riga)}",
+        valueInputOption="USER_ENTERED", body={"values": [[quota_testo]]}
+    ).execute(num_retries=3)
 
 
 def leggi_giocate_foglio():

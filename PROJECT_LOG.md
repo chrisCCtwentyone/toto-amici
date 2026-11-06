@@ -108,6 +108,12 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 06/11/2026 (notte) — Quota esatta dal bot; misure di memoria
+
+**Quota esatta**: `/correggi NOME [Gn] <riga> quota 1,85` scrive la quota vera di un evento; la stella (punti doppi) la segue da 3,50 in su. Prima dell'importazione cambia la copia del sito (KV), che `quota_per_foglio` porta nel foglio. **Dopo** l'importazione (il caso della G11, le cui schedine avevano solo la stella) era impossibile: `/correggi` rifiutava ogni correzione rimandando al foglio. Ora la quota esatta e' l'unica eccezione: si scrive SOLO la cella F della riga giusta (giocatore + giornata + partita riconosciuta con `abbina_partita`; se le candidate non sono esattamente una non si scrive niente), dentro `lock_salvataggio_schedina` e rileggendo il foglio subito prima; poi la copia KV; poi si ricalcola la giornata e si pubblica. Se KV fallisce dopo il foglio lo si dice cosi' (i punti sono giusti) e si ricalcola lo stesso. `/correggi NOME <riga> quota` senza numero accende/spegne la stella come prima, ma non su una riga che ha la quota esatta. 30 test in `tests/test_quota_esatta.py`, suite a 1131.
+
+**Memoria (misure, nessuna modifica al codice)**: le 14 uccisioni per memoria del 06/11 (eventi `server_failed` oomKilled, riportati da Render con ~1 h di ritardo) coincidono una a una con il ciclo di riavvii dell'importazione 19:44-20:53 UTC, gia' corretto ("un solo thread"); dalle 21:12 UTC nessun riavvio se non i deploy. Picchi dopo: calcolo 315-369 MB, pubblicazione ~315, importazione 384 (limite 512). Misurato in locale con i dati veri ricostruiti dallo snapshot: import delle librerie 89 MB (google-genai 26, googleapiclient 18, requests 16), costruzione snapshot +4 MB in 0,2 s, calcolo G11 +0 MB in 0,05 s, client Sheets ~1 MB, 40 chiamate HTTPS +9 MB, `MALLOC_ARENA_MAX=2` nessuna differenza su un carico simulato (quindi non proposto). Il +100 MB visto su Render durante calcolo e pubblicazione sta nelle chiamate reali a Google Sheets, non riproducibili senza credenziali: e' il prossimo punto da misurare (con `tracemalloc` intorno a `values().get` / `batchGet` in produzione), non da indovinare.
+
 ### 06/11/2026 (sera) — Il risultato inserito a mano ora resta memorizzato
 
 **Sintomo**: dopo la correzione delle righe senza quota e un «Ricalcola», Venezia-Udinese risultava ancora IN CORSO per le 6 schedine del sito; si sono colorate solo reinserendo a mano il 2-1.
