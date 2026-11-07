@@ -4050,6 +4050,27 @@ _RE_CODICE_ADMIN = re.compile(r"[A-Za-z0-9_-]{30,64}")
 _bot_attivo = {"app": None, "loop": None}   # impostati da post_init: il loop su cui gira il bot
 
 
+# Freno ai codici sconosciuti: gli indirizzi /admin/* del bot sono pubblici (onrender.com)
+# e ogni codice inventato costa una lettura KV. Conteggio GLOBALE e in memoria, non per IP:
+# le richieste vere arrivano tutte dallo stesso Worker. Durante un flood anche gli admin
+# aspettano un minuto, ed e' accettabile (verifica di conformita' del 07/11/2026, problema 25).
+MAX_CODICI_SCONOSCIUTI_MINUTO = 20
+_codici_sconosciuti = []   # istanti (time.monotonic) degli ultimi codici non validi
+_lock_codici = threading.Lock()
+
+
+def troppi_codici_sconosciuti(adesso=None):
+    adesso = time.monotonic() if adesso is None else adesso
+    with _lock_codici:
+        _codici_sconosciuti[:] = [t for t in _codici_sconosciuti if adesso - t < 60]
+        return len(_codici_sconosciuti) >= MAX_CODICI_SCONOSCIUTI_MINUTO
+
+
+def segna_codice_sconosciuto(adesso=None):
+    with _lock_codici:
+        _codici_sconosciuti.append(time.monotonic() if adesso is None else adesso)
+
+
 def chiave_sessione_admin(codice):
     return "admin_sessione_" + hashlib.sha256(str(codice).encode("utf-8")).hexdigest()
 
@@ -4062,6 +4083,7 @@ def sessione_admin(intestazione_authorization):
         return None
     grezza = leggi_kv(chiave_sessione_admin(m.group(1)))
     if not grezza:
+        segna_codice_sconosciuto()
         return None
     try:
         dati = json.loads(grezza)
@@ -4131,6 +4153,8 @@ def correzione_dal_sito(sessione, dati):
 
 @app_web.route("/admin/chi-sono", methods=["POST"])
 def web_admin_chi_sono():
+    if troppi_codici_sconosciuti():
+        return jsonify(errore="Troppi tentativi con link non validi: riprova fra un minuto."), 429
     try:
         sessione = sessione_admin(richiesta_web.headers.get("Authorization"))
     except Exception as e:
@@ -4143,6 +4167,8 @@ def web_admin_chi_sono():
 
 @app_web.route("/admin/correggi", methods=["POST"])
 def web_admin_correggi():
+    if troppi_codici_sconosciuti():
+        return jsonify(errore="Troppi tentativi con link non validi: riprova fra un minuto."), 429
     try:
         sessione = sessione_admin(richiesta_web.headers.get("Authorization"))
     except Exception as e:

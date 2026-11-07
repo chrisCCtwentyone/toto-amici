@@ -89,6 +89,26 @@ class TestRichiediConRetry:
         assert len(attese) == 2  # tra tentativo 1->2 e 2->3, non dopo l'ultimo fallimento
 
 
+class TestErroriDelClient:
+    @patch("api_utils.time.sleep", return_value=None)
+    @patch("api_utils.requests.get")
+    def test_404_non_si_ritenta(self, mock_get, mock_sleep):
+        risposta = MagicMock(status_code=404)
+        risposta.raise_for_status.side_effect = requests.exceptions.HTTPError("404", response=risposta)
+        mock_get.return_value = risposta
+        with pytest.raises(requests.exceptions.HTTPError):
+            richiedi_con_retry("https://esempio.test/kv", tentativi=3)
+        assert mock_get.call_count == 1
+
+    @patch("api_utils.time.sleep", return_value=None)
+    @patch("api_utils.requests.get")
+    def test_429_si_ritenta_ancora(self, mock_get, mock_sleep):
+        risposta = MagicMock(status_code=429)
+        risposta.raise_for_status.side_effect = requests.exceptions.HTTPError("429", response=risposta)
+        mock_get.side_effect = [risposta, _risposta_ok()]
+        assert richiedi_con_retry("https://esempio.test/api", tentativi=3).status_code == 200
+
+
 class TestMetodoEDati:
     """Fase 1B: la stessa funzione serve anche per il PUT su Cloudflare KV."""
 

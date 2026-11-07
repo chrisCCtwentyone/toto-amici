@@ -108,6 +108,11 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 07/11/2026 — Pagina admin pubblicata; freno ai link admin inventati
+
+- **Pagina admin del sito pubblicata** (codice del 06/11, commit `56000e2`, fatto dal telefono) dopo la verifica di conformita' (nessuna criticita' alta; rapporto aggiornato a `300d7be`).
+- **Problema 25 della verifica** (gli indirizzi `/admin/*` del bot sono pubblici su onrender.com e ogni codice inventato costava 2 letture KV): `richiedi_con_retry` non ritenta piu' gli errori 4xx del client (tranne 408 e 429: la stessa richiesta ridarebbe lo stesso errore), quindi un codice sconosciuto costa 1 lettura; e il bot risponde 429 senza leggere KV dopo 20 codici sconosciuti in un minuto (conteggio globale in memoria, non per IP: le richieste vere arrivano tutte dal Worker). Test in `tests/test_api_utils.py` e `tests/test_pagina_admin.py`.
+
 ### 06/11/2026 (notte) — Pagina admin sul sito per correggere le schedine
 
 **Richiesta dell'utente**: correzioni delle schedine piu' comode di `/correggi` scritto a mano.

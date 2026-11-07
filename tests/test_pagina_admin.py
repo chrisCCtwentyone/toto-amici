@@ -191,3 +191,27 @@ def test_dal_sito_fino_al_foglio_con_il_codice_vero(loop_del_bot, monkeypatch):
     assert any("ricalcolati" in m for m in corpo["messaggi"])
     assert [c for c, _ in avvisi] == [777], "solo l'ALTRO admin riceve l'avviso su Telegram"
     assert "dal sito" in avvisi[0][1]
+
+
+class TestFrenoCodiciSconosciuti:
+    """Verifica di conformita' del 07/11/2026, problema 25: codici inventati a raffica."""
+
+    def test_oltre_il_tetto_al_minuto_si_risponde_429_senza_leggere_kv(self, monkeypatch):
+        import bot_telegram as bt
+        monkeypatch.setattr(bt, "_codici_sconosciuti", [])
+        letture = []
+        monkeypatch.setattr(bt, "leggi_kv", lambda chiave: letture.append(chiave))
+        for _ in range(bt.MAX_CODICI_SCONOSCIUTI_MINUTO):
+            assert bt.sessione_admin("Bearer " + "a" * 32) is None
+        assert bt.troppi_codici_sconosciuti()
+        cliente = bt.app_web.test_client()
+        r = cliente.post("/admin/chi-sono", headers={"Authorization": "Bearer " + "b" * 32})
+        assert r.status_code == 429 and len(letture) == bt.MAX_CODICI_SCONOSCIUTI_MINUTO
+
+    def test_dopo_un_minuto_si_riparte(self, monkeypatch):
+        import bot_telegram as bt
+        monkeypatch.setattr(bt, "_codici_sconosciuti", [])
+        for _ in range(bt.MAX_CODICI_SCONOSCIUTI_MINUTO):
+            bt.segna_codice_sconosciuto(adesso=100.0)
+        assert bt.troppi_codici_sconosciuti(adesso=130.0)
+        assert not bt.troppi_codici_sconosciuti(adesso=161.0)

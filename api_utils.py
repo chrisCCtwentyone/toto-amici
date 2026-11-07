@@ -35,6 +35,12 @@ def richiedi_con_retry(url, headers=None, timeout=10, tentativi=3, backoff_base=
             return r
         except Exception as e:
             ultimo_errore = e
+            # Un 4xx (salvo 408 e 429) non e' un blip: la stessa richiesta ridara' lo stesso
+            # errore. Ritentare raddoppiava le chiamate a Cloudflare per ogni codice admin
+            # inventato (verifica di conformita' del 07/11/2026, problema 25).
+            stato = getattr(getattr(e, "response", None), "status_code", None)
+            if isinstance(stato, int) and 400 <= stato < 500 and stato not in (408, 429):
+                raise
             if tentativo < tentativi:
                 time.sleep(backoff_base ** tentativo)
     raise ultimo_errore
