@@ -41,3 +41,34 @@ Database: Google Sheets (nessun DB tradizionale).
 - **Giocatori ritirati**: restano in Classifica con il suffisso ` (RITIRATO)` nel nome, mai con una riga vuota di separazione nel foglio (manderebbe in errore la riscrittura della Classifica del bot). La separazione la fanno sito e riepilogo WhatsApp. Procedura completa nel changelog di Sessione 20.
 - Dopo ogni sessione di modifiche rilevanti, aggiorna il changelog in `PROJECT_LOG.md`.
 - Ad ogni release pubblicata su `app.py`, aggiorna anche `VERSIONE_APP` e la lista `NOVITA` in cima al file (schema MAJOR.MINOR.PATCH: MAJOR = redesign importante, MINOR = nuove funzionalità, PATCH = fix minori). `NOVITA` è per i giocatori: linguaggio semplice, niente dettagli tecnici — quelli restano nel changelog di `PROJECT_LOG.md`.
+
+## ECC — Everything Claude Code (16/11/2026)
+
+Scelta dell'utente: il pacchetto **ECC** (plugin `ecc@ecc`, repo `affaan-m/ECC`, v2.2.3)
+è attivo per intero in questo progetto: 71 agenti, ~400 skill, comandi e hook.
+
+- **Installazione**: dichiarata in `.claude/settings.json` (`extraKnownMarketplaces` +
+  `enabledPlugins`), quindi una sessione nuova la installa da sola. Se in una sessione
+  locale non compare: `/plugin install ecc@ecc`. Regole ECC copiate in
+  `.claude/rules/ecc/` (`common` + `python`), come indica ECC: un solo pacchetto di linguaggio.
+- **PRIORITÀ A ECC.** Quando una skill o un agente ECC e uno di un altro
+  pacchetto fanno la stessa cosa, si usa quello ECC. Riferimenti principali:
+  - agenti: `planner` e `architect` (prima di un lavoro non banale), `code-reviewer` e
+    `python-reviewer` (dopo ogni modifica), `security-reviewer` (dati personali, login,
+    chiavi), `tdd-guide`, `build-error-resolver`, `e2e-runner`, `refactor-cleaner`,
+    `performance-optimizer`, `doc-updater`;
+  - skill: `plan`, `tdd-workflow`, `verification-loop`, `code-review`, `security-review`,
+    `e2e-testing`, `deployment-patterns`, `python-patterns`, `python-testing`.
+  Le altre skill del progetto restano per ciò che ECC non copre.
+- **Le regole di questo file vincono su ECC** in caso di conflitto: lingua italiana,
+  "chiedere quando non si sa", stile dei commit (ECC propone `feat:`/`fix:`, qui
+  resta lo stile già in uso), procedure di test e pubblicazione. ECC è uno
+  strumento, non sostituisce le decisioni dell'utente.
+- **Hook ECC (profilo `standard`)**: `gateguard` blocca la PRIMA modifica a ogni file e
+  il primo comando Bash di ogni sessione finché non si presentano i fatti richiesti
+  (chi usa il file, l'istruzione dell'utente citata): è voluto, si rispondono i fatti e
+  si riprova. I dev server (`npm run dev`) partono dentro `tmux`. Per spegnerli in una
+  sessione: `ECC_GATEGUARD=off`, oppure `ECC_HOOK_PROFILE=minimal`.
+- **Costo**: il plugin completo aggiunge ~48k token fissi a ogni sessione (l'utente lo
+  sa e l'ha scelto). Se il contesto diventa un problema, l'alternativa è l'installazione
+  selettiva di ECC (`install.sh --target claude-project --profile ...`).
