@@ -57,3 +57,34 @@ Database: Google Sheets (nessun DB tradizionale).
 - **Schedine dal sito (scheda «Gioca», in prova dal 31/10/2026): una schedina non deve MAI essere leggibile dagli altri giocatori prima della scadenza** (prima partita della giornata meno 5 minuti): è l'unico motivo per cui la funzione esiste (i giocatori copiavano le schedine pubblicate prima). Il Worker le tiene in KV (`consegna_G<n>_NOME`) e `/api/consegne` restituisce solo nomi e orari finché la giornata è aperta; la scadenza la controlla l'ora del **server**, mai quella del browser. Giornata aperta e scadenza le calcola il bot (`giornata_aperta()`, sulla prima partita di **tutta** la giornata, così un recupero futuro non riapre una giornata vecchia) e le pubblica in KV a ogni giro di pubblicazione. Le password le crea solo il bot (`/password NOME`), in KV c'è solo l'impronta (SHA-256 di sale + password, uguale in `impronta_password` e `improntaPassword`: un test in Python e uno in TypeScript usano lo stesso vettore); la password in chiaro va solo all'admin che l'ha chiesta. Contatore dei tentativi sbagliati **in memoria**, mai in KV: uno spam brucerebbe le 1.000 scritture/giorno che servono allo snapshot. **Alla scadenza le schedine del sito vanno nel foglio da sole** (`task_importa_schedine_sito`, ogni 10 min, idempotente, **tutto in un solo `to_thread`**: un thread per giocatore ha fatto riavviare il bot ogni 4-5 minuti il 06/11/2026; freno di 3 tentativi nel foglio `Stato` e `/importa G<n>` per riprovare; passa sempre da `scrivi_su_sheets_con_regole` dentro il lock, quindi una schedina gia' nel foglio non si raddoppia; se c'e' gia' la foto vale la foto e si segnalano le differenze). «Compila dalla foto» (`/api/leggi-foto`, `worker/foto.ts`): il Worker chiama Gemini con la sua catena di modelli (**da tenere allineata a `MODELLI_GEMINI` del bot**), non fa mai JSON.parse del base64 (10 ms di CPU) e scarta tutto cio' che non passa le regole della schedina; la lettura riempie solo il modulo, il giocatore deve confrontarla con la foto e confermare. La quota la scrive il giocatore per ogni partita; `quota_alta` lo ricalcola il Worker, mai fidarsi del client. Correzioni degli admin con `/correggi NOME ...` (vincita, quota esatta `R quota 1,85`, stella quota ≥ 3,50, pronostico: «vale la bolletta»), **solo per giornate già chiuse e non ancora nel foglio** (dopo l'importazione si corregge il foglio). Unica eccezione la quota esatta, ammessa anche dopo l'importazione: va **prima nel foglio** (solo la cella F della riga trovata con `abbina_partita`, dentro `lock_salvataggio_schedina`), poi nella copia KV, poi si ricalcola la giornata. Gli admin vedono tutte le schedine, anche a giornata aperta, solo con `/schedine` (richiesta dei giocatori, 05/11/2026), che avvisa gli altri admin: mai esporle su un endpoint del sito. Analisi e decisioni in `docs/ANALISI-SCHEDINE-SEGRETE.md`.
 - Dopo ogni sessione di modifiche rilevanti, aggiorna il changelog in `PROJECT_LOG.md`.
 - Ad ogni release pubblicata su `app.py`, aggiorna anche `VERSIONE_APP` e la lista `NOVITA` in cima al file (schema MAJOR.MINOR.PATCH: MAJOR = redesign importante, MINOR = nuove funzionalità, PATCH = fix minori). `NOVITA` è per i giocatori: linguaggio semplice, niente dettagli tecnici — quelli restano nel changelog di `PROJECT_LOG.md`.
+
+## ECC — Everything Claude Code (16/11/2026)
+
+Scelta dell'utente: il pacchetto **ECC** (plugin `ecc@ecc`, repo `affaan-m/ECC`, v2.2.3)
+è attivo per intero in questo progetto: 71 agenti, ~400 skill, comandi e hook.
+
+- **Installazione**: dichiarata in `.claude/settings.json` (`extraKnownMarketplaces` +
+  `enabledPlugins`), quindi una sessione nuova la installa da sola. Se in una sessione
+  locale non compare: `/plugin install ecc@ecc`. Regole ECC copiate in
+  `.claude/rules/ecc/` (`common` + `python`), come indica ECC: un solo pacchetto di linguaggio.
+- **PRIORITÀ A ECC.** Quando una skill o un agente ECC e uno di un altro
+  pacchetto fanno la stessa cosa, si usa quello ECC. Riferimenti principali:
+  - agenti: `planner` e `architect` (prima di un lavoro non banale), `code-reviewer` e
+    `python-reviewer` (dopo ogni modifica), `security-reviewer` (dati personali, login,
+    chiavi), `tdd-guide`, `build-error-resolver`, `e2e-runner`, `refactor-cleaner`,
+    `performance-optimizer`, `doc-updater`;
+  - skill: `plan`, `tdd-workflow`, `verification-loop`, `code-review`, `security-review`,
+    `e2e-testing`, `deployment-patterns`, `python-patterns`, `python-testing`.
+  Le altre skill del progetto restano per ciò che ECC non copre.
+- **Le regole di questo file vincono su ECC** in caso di conflitto: lingua italiana,
+  "chiedere quando non si sa", stile dei commit (ECC propone `feat:`/`fix:`, qui
+  resta lo stile già in uso), procedure di test e pubblicazione. ECC è uno
+  strumento, non sostituisce le decisioni dell'utente.
+- **Hook ECC (profilo `standard`)**: `gateguard` blocca la PRIMA modifica a ogni file e
+  il primo comando Bash di ogni sessione finché non si presentano i fatti richiesti
+  (chi usa il file, l'istruzione dell'utente citata): è voluto, si rispondono i fatti e
+  si riprova. I dev server (`npm run dev`) partono dentro `tmux`. Per spegnerli in una
+  sessione: `ECC_GATEGUARD=off`, oppure `ECC_HOOK_PROFILE=minimal`.
+- **Costo**: il plugin completo aggiunge ~48k token fissi a ogni sessione (l'utente lo
+  sa e l'ha scelto). Se il contesto diventa un problema, l'alternativa è l'installazione
+  selettiva di ECC (`install.sh --target claude-project --profile ...`).
