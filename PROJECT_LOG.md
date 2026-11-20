@@ -108,6 +108,11 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 20/11/2026 — Bot spento per 10 giorni: la sveglia delle 07:30 non lo riaccendeva
+
+- **Fatti**: metriche Render presenti fino al 10/11 ore 02:00 (inizio pausa), poi niente fino al 20/11 16:42, quando e' stato svegliato a mano (`curl`, risposta in 42 s). Nessun evento Render, servizio non sospeso. Il Worker gira (Cron alle 17:00: «bot sveglio: HTTP 200 in 0.2 s», col bot gia' acceso) e il limite di durata dei Cron sul piano gratuito e' 15 minuti, quindi non e' quello. **Causa del mancato risveglio ancora da capire**: i log del Worker degli ultimi 3 giorni sono nel pannello Cloudflare (Workers & Pages → toto-amici → Logs, cercare «sveglia» fra le 07:30 e le 08:00).
+- **Tampone**: Cron ogni 5 minuti (era 10: un ping perso faceva superare i 15 minuti di Render) e pausa notturna del Worker sospesa fino al 30/11 (`PAUSA_SOSPESA_FINO_AL` in `frontend/worker/sveglia.ts`): il bot non si spegne piu', quindi non serve risvegliarlo. Le ore gratuite di Render a novembre bastano (il bot e' rimasto spento 10 giorni). **Da dicembre (31 giorni) la pausa torna obbligatoria**: entro il 30/11 va trovata la causa o il bot deve essere su Cloudflare.
+
 ### 07/11/2026 — Pagina admin pubblicata; freno ai link admin inventati
 
 - **Pagina admin del sito pubblicata** (codice del 06/11, commit `56000e2`, fatto dal telefono) dopo la verifica di conformita' (nessuna criticita' alta; rapporto aggiornato a `300d7be`).

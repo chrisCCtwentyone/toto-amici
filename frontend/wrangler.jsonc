@@ -19,6 +19,6 @@
   ],
   // Sveglia del bot su Render (worker/sveglia.ts): ogni 10 minuti, orari UTC; la pausa notturna
   // 02:00-07:30 italiana la decide il codice, non questa riga.
-  "triggers": { "crons": ["*/10 * * * *"] },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "observability": { "enabled": true }
 }
