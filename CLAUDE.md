@@ -59,6 +59,12 @@ Versione breve. Il testo completo di ogni regola (con storia e misure) è in `do
 - Dopo ogni sessione di modifiche rilevanti, aggiorna il changelog in `PROJECT_LOG.md`.
 - Ad ogni release su `app.py` aggiorna `VERSIONE_APP` e la lista `NOVITA` (MAJOR.MINOR.PATCH); `NOVITA` è per i giocatori: linguaggio semplice, niente dettagli tecnici. (→ R40)
 
+## Modelli (regola valida per tutti i progetti)
+- La sessione principale e l'esecuzione girano su Sonnet.
+- Haiku per i lavori meccanici: lanciare test, ricerche nel codice, documentazione, rinomine.
+- Opus per progettare, risolvere bug difficili e attività complesse non adatte a Sonnet o Haiku.
+- Il capo progetto sceglie l'agente e il modello di ogni compito, coordina e non scrive codice.
+
 ## ECC — Everything Claude Code (16/11/2026)
 
 Scelta dell'utente: il pacchetto **ECC** (plugin `ecc@ecc`, repo `affaan-m/ECC`, v2.2.3)
