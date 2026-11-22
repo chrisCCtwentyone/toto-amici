@@ -5,9 +5,9 @@
 //
 // Dati SINTETICI e deterministici (nessun dato del torneo, nessuna chiave vera): una stagione intera
 // (~6.200 righe Giocate, 18 giocatori) e una risposta batchGet finta da ~400 KB. La chiave RSA e' usa-e-getta,
-// generata a ogni misura da scripts/misura-cpu.sh e passata come variabile CHIAVE_PEM: mai nel repo.
+// generata a ogni misura e passata come variabile CHIAVE_PEM: mai nel repo.
 // Dentro un Worker performance.now()/Date.now() NON avanzano durante il calcolo: la CPU si legge da
-// Cloudflare (`wrangler tail --format json` -> cpuTime), vedi scripts/misura-cpu.sh.
+// Cloudflare (`wrangler tail --format json` -> cpuTime).
 //
 // Endpoint (uno per fase, cosi' ogni richiesta misura una cosa sola): /vuoto /firma /parse /calcolo?g=N /tutto?g=N
 import { calcolaGiornata, type Cella, type Partita } from "./calcolo";

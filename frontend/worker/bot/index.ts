@@ -1,4 +1,4 @@
-// Bot su Cloudflare, tappa 3, passo 2: SCHELETRO. Il Worker controlla solo il segreto e inoltra al DO.
+// Bot su Cloudflare, tappa 3: il Worker controlla solo il segreto, passa il corpo grezzo al DO e risponde subito 200.
 // Non scrive mai su Sheets ne' su KV, e non imposta mai il webhook di Telegram (lo fa l'utente a mano, solo sul bot di prova).
 import type { BotDO } from "./do";
 
@@ -15,6 +15,8 @@ export interface Env {
   GOOGLE_SERVICE_ACCOUNT?: string;
   SPREADSHEET_ID?: string;
   FOOTBALL_DATA_KEY?: string;
+  /** ID Telegram dell'owner, stesso formato di ADMIN_ID su Render (intero). Solo lui puo' usare il bot di prova. */
+  ADMIN_ID?: string;
 }
 
 const MAX_CORPO = 1_000_000;
@@ -32,7 +34,7 @@ function segretoGiusto(env: Env, ricevuto: string | null): boolean {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
 
     if (url.pathname === "/telegram") {
@@ -41,17 +43,11 @@ export default {
         return new Response("Vietato", { status: 403 });
       }
       if (Number(req.headers.get("content-length") ?? 0) > MAX_CORPO) return new Response("Troppo grande", { status: 413 });
-      // Passo 2: dell'update non si fa niente, si risponde subito 200.
+      const corpo = await req.text();
+      if (corpo.length > MAX_CORPO) return new Response("Troppo grande", { status: 413 });
+      // Il corpo va al DO senza parse; se il DO fallisce l'update e' perso (al piu' una volta). Si risponde subito.
+      ctx.waitUntil(stub(env).riceviUpdate(corpo));
       return new Response("ok");
-    }
-
-    // TEMPORANEO (passo 2): misura la CPU del DO. Si toglie dopo la misura. Protetto dallo stesso segreto.
-    if (url.pathname === "/prova-do") {
-      if (!segretoGiusto(env, req.headers.get("X-Prova-Secret"))) return new Response("Vietato", { status: 403 });
-      const ms = Math.min(500, Math.max(0, Number(url.searchParams.get("ms")) || 50));
-      const s = stub(env);
-      const esito = url.searchParams.get("alarm") ? await s.provaAlarm(ms) : await s.provaCpu(ms);
-      return Response.json(esito);
     }
 
     return new Response("Non trovato", { status: 404 });

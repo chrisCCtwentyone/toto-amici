@@ -57,10 +57,16 @@ describe("rotta /telegram", () => {
       Buffer.from(a).equals(Buffer.from(b));
   });
   const SEGRETO = "segreto-di-prova-solo-per-il-test";
-  const env = { TELEGRAM_SECRET: SEGRETO } as never;
-  const chiama = async (intestazioni: Record<string, string>, e: unknown = env) => {
+  const ricevuti: string[] = [];
+  const env = {
+    TELEGRAM_SECRET: SEGRETO,
+    BOT: { idFromName: () => "id", get: () => ({ riceviUpdate: async (c: string) => { ricevuti.push(c); } }) },
+  } as never;
+  const attese: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (p: Promise<unknown>) => { attese.push(p); } } as never;
+  const chiama = async (intestazioni: Record<string, string>, e: unknown = env, corpo = "{}") => {
     const { default: worker } = await import("./bot/index");
-    return worker.fetch(new Request("https://x.invalid/telegram", { method: "POST", headers: intestazioni, body: "{}" }), e as never);
+    return worker.fetch(new Request("https://x.invalid/telegram", { method: "POST", headers: intestazioni, body: corpo }), e as never, ctx);
   };
   it("rifiuta senza segreto, con segreto sbagliato o di lunghezza diversa", async () => {
     expect((await chiama({})).status).toBe(403);
@@ -70,12 +76,25 @@ describe("rotta /telegram", () => {
   it("rifiuta anche con l'header giusto se il segreto del Worker non e' configurato", async () => {
     expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": "" }, {})).status).toBe(403);
   });
-  it("accetta col segreto giusto e risponde 200", async () => {
-    expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": SEGRETO })).status).toBe(200);
+  it("col segreto giusto risponde 200 e passa il corpo grezzo al DO (senza parse)", async () => {
+    ricevuti.length = 0;
+    const r = await chiama({ "X-Telegram-Bot-Api-Secret-Token": SEGRETO }, env, '{"update_id": 7,  "x":1}');
+    expect(r.status).toBe(200);
+    await Promise.all(attese);
+    expect(ricevuti).toEqual(['{"update_id": 7,  "x":1}']);
   });
-  it("/prova-do e' protetto dal segreto", async () => {
+  it("col segreto sbagliato il DO non viene toccato", async () => {
+    ricevuti.length = 0;
+    await chiama({ "X-Telegram-Bot-Api-Secret-Token": "corto" });
+    await Promise.all(attese);
+    expect(ricevuti).toEqual([]);
+  });
+  it("rifiuta un corpo oltre 1 MB", async () => {
+    expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": SEGRETO }, env, "x".repeat(1_000_001))).status).toBe(413);
+  });
+  it("l'endpoint di prova della CPU non esiste piu'", async () => {
     const { default: worker } = await import("./bot/index");
-    const r = await worker.fetch(new Request("https://x.invalid/prova-do?ms=1"), env);
-    expect(r.status).toBe(403);
+    const r = await worker.fetch(new Request("https://x.invalid/prova-do?ms=1"), env, ctx);
+    expect(r.status).toBe(404);
   });
 });
