@@ -20,14 +20,14 @@ describe("inPausaNotturna", () => {
 });
 
 describe("svegliaBot", () => {
-  it("in pausa non chiama nessuno (da dicembre)", async () => {
+  it("in pausa non chiama nessuno (da gennaio 2027)", async () => {
     let chiamate = 0;
     const finta = (async () => { chiamate++; return new Response("ok"); }) as typeof fetch;
-    expect(await svegliaBot(new Date("2026-12-03T03:00:00+01:00"), finta)).toMatch(/pausa/);
+    expect(await svegliaBot(new Date("2027-01-03T03:00:00+01:00"), finta)).toMatch(/pausa/);
     expect(chiamate).toBe(0);
   });
 
-  it("fino al 30/11 la pausa e' sospesa: il bot resta sveglio anche di notte", async () => {
+  it("fino al 31/12 la pausa e' sospesa: il bot resta sveglio anche di notte", async () => {
     const finta = (async () => new Response("ok")) as typeof fetch;
     expect(await svegliaBot(solare("03:00"), finta)).toMatch(/HTTP 200/);
   });

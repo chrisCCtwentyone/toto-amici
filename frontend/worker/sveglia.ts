@@ -15,8 +15,10 @@ const ATTESA_MAX_MS = 120_000;
 // Dal 10/11/2026 la sveglia delle 07:30 non riaccendeva piu' il bot (spento 10 giorni, scoperto il 20/11;
 // causa ancora da capire). Fino a questa data il Worker lo tiene sveglio ANCHE di notte: niente risveglio
 // da fare. Le ore gratuite di Render bastano (a novembre il bot ne ha usate poche). Da dicembre (31 giorni)
-// la pausa torna obbligatoria: entro allora va trovata la causa o il bot deve essere su Cloudflare.
-export const PAUSA_SOSPESA_FINO_AL = new Date("2026-12-01T00:00:00+01:00");
+// la pausa sarebbe obbligatoria, ma la sveglia non funziona ancora: il 22/11 l'utente ha deciso di prolungare la
+// sospensione a tutto dicembre (744 ore delle 750 gratuite: margine di 6 ore, quindi pochi deploy a dicembre).
+// Entro gennaio il bot deve essere su Cloudflare (docs/BOT-CLOUDFLARE-TAPPA3.md sul branch bot-cf-tappa2).
+export const PAUSA_SOSPESA_FINO_AL = new Date("2027-01-01T00:00:00+01:00");
 
 const orarioRoma = new Intl.DateTimeFormat("it-IT", { timeZone: "Europe/Rome", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
