@@ -1,0 +1,81 @@
+/// <reference types="node" />
+// Prove di protezione del bot su Cloudflare (docs/BOT-CLOUDFLARE-TAPPA3.md, sezione 6): il Worker nuovo non deve
+// mai poter toccare il sito, scrivere su Sheets o KV, ne' impostare il webhook di Telegram.
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+// `cloudflare:workers` esiste solo in workerd: in Node il DO e' un guscio vuoto.
+vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
+
+const RADICE = join(__dirname, "..");
+const CARTELLA_BOT = join(__dirname, "bot");
+
+/** Toglie i commenti a riga intera del jsonc (nessun commento di coda, nessun URL nei valori). */
+const leggiJsonc = (file: string) =>
+  JSON.parse(readFileSync(join(RADICE, file), "utf8").split("\n").filter((r) => !r.trim().startsWith("//")).join("\n"));
+
+const filesTs = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((d) =>
+    d.isDirectory() ? filesTs(join(dir, d.name)) : d.name.endsWith(".ts") && !d.name.endsWith(".test.ts") ? [join(dir, d.name)] : []);
+
+describe("configurazione wrangler.bot.jsonc", () => {
+  const conf = leggiJsonc("wrangler.bot.jsonc");
+  it("non e' il Worker del sito", () => {
+    expect(conf.name).toBe("toto-amici-bot-cf");
+    expect(conf.name).not.toBe(leggiJsonc("wrangler.jsonc").name);
+  });
+  it("niente KV e niente assets", () => {
+    expect(conf.kv_namespaces).toBeUndefined();
+    expect(conf.assets).toBeUndefined();
+  });
+  it("DO SQLite BotDO e service binding SITO verso toto-amici", () => {
+    expect(conf.migrations[0].new_sqlite_classes).toEqual(["BotDO"]);
+    expect(conf.services).toEqual([{ binding: "SITO", service: "toto-amici" }]);
+  });
+});
+
+describe("codice del bot", () => {
+  const sorgenti = filesTs(CARTELLA_BOT).map((f) => [f, readFileSync(f, "utf8")] as const);
+  it("ci sono dei sorgenti da controllare", () => expect(sorgenti.length).toBeGreaterThan(0));
+  it("nessuna scrittura su Sheets", () => {
+    const vietate = [/values:append/, /values:batchUpdate/, /:batchUpdate/, /values:clear/, /sheets\.googleapis\.com[^\n]*\b(PUT|POST)\b/,
+      /\b(PUT|POST)\b[^\n]*sheets\.googleapis\.com/];
+    for (const [f, t] of sorgenti) for (const re of vietate) expect(t, `${f} ${re}`).not.toMatch(re);
+  });
+  it("nessun uso di KV", () => {
+    for (const [f, t] of sorgenti) expect(t, f).not.toMatch(/SNAPSHOT|KVNamespace/);
+  });
+  it("nessuna chiamata a setWebhook in tutto il codice del Worker", () => {
+    for (const f of filesTs(__dirname)) expect(readFileSync(f, "utf8"), f).not.toMatch(/setWebhook/i);
+  });
+});
+
+describe("rotta /telegram", () => {
+  beforeAll(() => {
+    (crypto.subtle as unknown as Record<string, unknown>).timingSafeEqual = (a: Uint8Array, b: Uint8Array) =>
+      Buffer.from(a).equals(Buffer.from(b));
+  });
+  const SEGRETO = "segreto-di-prova-solo-per-il-test";
+  const env = { TELEGRAM_SECRET: SEGRETO } as never;
+  const chiama = async (intestazioni: Record<string, string>, e: unknown = env) => {
+    const { default: worker } = await import("./bot/index");
+    return worker.fetch(new Request("https://x.invalid/telegram", { method: "POST", headers: intestazioni, body: "{}" }), e as never);
+  };
+  it("rifiuta senza segreto, con segreto sbagliato o di lunghezza diversa", async () => {
+    expect((await chiama({})).status).toBe(403);
+    expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": "sbagliato-ma-lungo-uguale-al-test!" })).status).toBe(403);
+    expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": "corto" })).status).toBe(403);
+  });
+  it("rifiuta anche con l'header giusto se il segreto del Worker non e' configurato", async () => {
+    expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": "" }, {})).status).toBe(403);
+  });
+  it("accetta col segreto giusto e risponde 200", async () => {
+    expect((await chiama({ "X-Telegram-Bot-Api-Secret-Token": SEGRETO })).status).toBe(200);
+  });
+  it("/prova-do e' protetto dal segreto", async () => {
+    const { default: worker } = await import("./bot/index");
+    const r = await worker.fetch(new Request("https://x.invalid/prova-do?ms=1"), env);
+    expect(r.status).toBe(403);
+  });
+});

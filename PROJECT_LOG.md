@@ -119,6 +119,7 @@ Toto_Amici_Progetto/
   - ogni calcolo diventa un confronto con ciò che ha scritto Render.
 - **Il documento non risolve la scadenza del 30/11** (fine della sospensione della pausa notturna): va decisa a parte. Nello stesso documento ci sono 13 domande aperte per l'utente.
 - **Decisioni dell'utente (22/11)**: sospensione della pausa notturna prolungata al 31/12 (commit `bcaa680` su rilascio-3.0: a dicembre 744 delle 750 ore gratuite, quindi pochi deploy); intanto si costruisce il bot nuovo sul branch `bot-cf-tappa3`. Bot di prova: messaggi solo all'owner; stessa chiave Football-Data; 2 giornate complete senza differenze prima della tappa 4.
+- **Passo 2 fatto (22/11, branch `bot-cf-tappa3`, non pubblicato)**: `frontend/wrangler.bot.jsonc` (Worker `toto-amici-bot-cf`, DO SQLite `BotDO`, cron `*/5`, binding `SITO`, niente KV/assets), `frontend/worker/bot/index.ts` (`/telegram` col segreto a tempo costante, per ora risponde solo 200; `/prova-do` TEMPORANEO col calcolo su una giornata sintetica), `frontend/worker/bot/do.ts`, `frontend/worker/bot-protezioni.test.ts` (11 prove: nome, niente KV/assets, niente scritture su Sheets, niente `setWebhook`, 403 senza segreto), `scripts/misura-cpu.sh` (solo HTTP; la CPU vera si legge da `cpuTime` nel tail). 510 test verdi. Prossimo: l'utente crea bot di prova e service account in sola lettura, poi pubblicazione del Worker di prova e misura.
 
 ### 22/11/2026 — Bot su Cloudflare, tappa 2: lettura di Google Sheets dal Worker (sola lettura, nessun impatto sulla produzione)
 
