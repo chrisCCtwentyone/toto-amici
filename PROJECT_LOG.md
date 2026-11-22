@@ -108,6 +108,17 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 22/11/2026 — Bot su Cloudflare, tappa 3: progetto (solo documento, nessun deploy)
+- **Misura della CPU sul Worker vero non fatta**: `frontend/worker/prova-cpu.ts` e `frontend/wrangler.prova-cpu.jsonc` (Worker di prova `toto-amici-prova-cpu`, stagione sintetica di ~6.200 righe) sono pronti ma non pubblicati, perché l'hook `custode` ammette solo `scripts/pubblica.sh`. L'utente ha scelto di progettare sui numeri di Node: firma JWT ~7,9 ms a freddo e ~1 a caldo, parse ~0,8 ms, calcolo di una giornata ~9-10 ms a freddo, quindi la richiesta unica supera i 10 ms gratuiti.
+- **Progetto in `docs/BOT-CLOUDFLARE-TAPPA3.md`** (agente architect, Opus):
+  - Worker separato `toto-amici-bot-cf`, con un Durable Object SQLite unico per conversazioni, token e coda di passi; niente KV;
+  - lavoro diviso in passi da al massimo 5 ms, concatenati con l'alarm del DO;
+  - webhook solo su un bot di prova creato con BotFather;
+  - service account Google in sola lettura;
+  - un solo cron `*/5` con gli orari decisi sull'ora di Roma;
+  - ogni calcolo diventa un confronto con ciò che ha scritto Render.
+- **Il documento non risolve la scadenza del 30/11** (fine della sospensione della pausa notturna): va decisa a parte. Nello stesso documento ci sono 13 domande aperte per l'utente.
+
 ### 22/11/2026 — Bot su Cloudflare, tappa 2: lettura di Google Sheets dal Worker (sola lettura, nessun impatto sulla produzione)
 
 - **Scelta dell'utente**: niente ponte (sveglia su GitLab CI) per la pausa di dicembre, si va avanti con la tappa 2. Rischio noto: dal 10/11 il Worker non riaccende un bot spento e la sospensione della pausa scade il 30/11.

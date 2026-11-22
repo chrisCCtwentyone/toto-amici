@@ -1,0 +1,11 @@
+{
+  // Worker di PROVA per misurare la CPU (worker/prova-cpu.ts). Separato da `toto-amici`: niente KV, rotte, cron, asset.
+  // Si pubblica sempre con --config esplicito; la CHIAVE_PEM usa-e-getta la passa scripts/misura-cpu.sh con --var.
+  "name": "toto-amici-prova-cpu",
+  "account_id": "ccb3992ef30baf5bc5eb29eab8da711a",
+  "main": "worker/prova-cpu.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false }
+}
