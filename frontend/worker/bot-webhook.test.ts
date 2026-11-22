@@ -28,7 +28,7 @@ function storageFinto() {
     api: {
       get: async (k: string) => structuredClone(m.get(k)),
       put: async (k: string, v: unknown) => { m.set(k, structuredClone(v)); },
-      delete: async (k: string) => m.delete(k),
+      delete: async (k: string | string[]) => [k].flat().map((x) => m.delete(x)).some(Boolean),
       setAlarm: async (t: number) => { alarm = t; },
       deleteAlarm: async () => { alarm = null; },
       getAlarm: async () => alarm,
@@ -169,7 +169,7 @@ describe("webhook nel DO", () => {
     await vi.advanceTimersByTimeAsync(50);
     await (bot as unknown as { catena: Promise<void> }).catena;
     expect(massimo).toBe(1);
-    expect(telegram().map((c) => c.url.split("/").pop())).toEqual(["sendMessage", "answerCallbackQuery"]);
+    expect(telegram().map((c) => c.url.split("/").pop())).toEqual(["sendMessage", "answerCallbackQuery", "sendMessage"]);
   });
 
   it("un update che fallisce non blocca i successivi", async () => {
@@ -196,12 +196,12 @@ describe("webhook nel DO", () => {
     expect(chiamate).toHaveLength(0);
   });
 
-  it("i bottoni non portati rispondono alla callback_query", async () => {
+  it("un bottone senza conversazione viva: risponde alla callback_query senza testo e non manda altro", async () => {
     const { bot } = nuovoBot();
-    await invia(bot, callback(1, "menu_aggiorna"));
+    await invia(bot, callback(1, "menu_carica"));
     expect(telegram()).toHaveLength(1);
     expect(telegram()[0]!.url).toMatch(/answerCallbackQuery$/);
-    expect(telegram()[0]!.corpo).toEqual({ callback_query_id: "cb1", text: TESTO_NON_DISPONIBILE });
+    expect(telegram()[0]!.corpo).toEqual({ callback_query_id: "cb1" });
   });
 
   it("un comando non portato risponde, un testo qualsiasi no", async () => {
@@ -476,5 +476,187 @@ describe("robustezza", () => {
     st.m.set("altro", 1);
     await bot.cron(T0);
     expect([...st.m.keys()].sort()).toEqual(["altro", "coda", "dati:3"]);
+  });
+});
+
+// --- Conversazione, /riepilogo, /backup, /schedine ---
+
+const CONV = "conv:111:111";
+const GIOCATE_RIEPILOGO = [
+  ["Giornata", "Giocatore", "Partita", "Tipologia", "Pronostico", "Quota", "Esito", "Vincita", "Punti"],
+  ["Giornata 12", "Mario", "Milan - Inter", "", "1", "1,50", "✅ VINTA", "", "1"],
+];
+const CLASSIFICA = [["Giocatore", "Punti Totali", "Giornata 12"], ["MARIO", "5", "2"]];
+const messaggi = () => telegram().filter((c) => c.url.endsWith("sendMessage")).map((c) => String(c.corpo.text));
+
+describe("conversazione nel DO", () => {
+  it("/start salva lo stato MENU, /cancel lo cancella", async () => {
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    expect((st.m.get(CONV) as { stato: string }).stato).toBe("MENU");
+    await invia(bot, messaggio(2, "/cancel"));
+    expect(st.m.has(CONV)).toBe(false);
+  });
+
+  it("menu_manuale + giornata: lo stato avanza e il passo partite porta alla scelta della partita", async () => {
+    rispostaFootball = { matches: [{ utcDate: "2026-11-22T14:00:00Z", homeTeam: { name: "AC Milan", shortName: "Milan" }, awayTeam: { name: "FC Internazionale Milano", shortName: "Inter" } }] };
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    await invia(bot, callback(2, "menu_manuale"));
+    expect((st.m.get(CONV) as { stato: string }).stato).toBe("SCELTA_GIORNATA_MANUALE");
+    await invia(bot, callback(3, "manualeg_12"));
+    expect((st.m.get(CONV) as { attesa?: string }).attesa).toBe("partite_manuale");
+    await svuotaAlarm(bot, st);
+    expect((st.m.get(CONV) as { stato: string }).stato).toBe("SCELTA_PARTITA_MANUALE");
+    expect(telegram().every((c) => c.corpo.chat_id === OWNER || c.url.endsWith("answerCallbackQuery"))).toBe(true);
+  });
+
+  it("Football-Data non risponde nel passo partite: la conversazione non resta appesa", async () => {
+    errorePer = { pezzo: "football-data.org", status: 500 };
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    await invia(bot, callback(2, "menu_manuale"));
+    await invia(bot, callback(3, "manualeg_12"));
+    const errore = vi.spyOn(console, "error").mockImplementation(() => {});
+    const giro = svuotaAlarm(bot, st);
+    await vi.runAllTimersAsync(); // i tentativi di Football-Data aspettano con setTimeout
+    await giro;
+    errore.mockRestore();
+    expect(st.m.has(CONV)).toBe(false);
+    expect(st.alarm).toBeNull();
+    expect(messaggi().length).toBeGreaterThan(0); // l'owner e' avvisato
+  });
+
+  it("un passo partite scaduto (cron, oltre 10 minuti) cancella lo stato in attesa e avvisa", async () => {
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    await invia(bot, callback(2, "menu_manuale"));
+    await invia(bot, callback(3, "manualeg_12"));
+    const dopo = T0 + 11 * 60_000;
+    vi.setSystemTime(dopo);
+    await bot.cron(dopo, []);
+    expect(st.m.has(CONV)).toBe(false);
+    expect(st.m.get("coda")).toEqual([]);
+    expect(messaggi().at(-1)).toContain("Richiesta scaduta");
+  });
+
+  it("callback senza stato vivo: risposta senza testo e nessun messaggio", async () => {
+    const { bot } = nuovoBot();
+    await invia(bot, callback(1, "menu_manuale"));
+    expect(telegram().map((c) => c.url.split("/").pop())).toEqual(["answerCallbackQuery"]);
+    expect(telegram()[0]!.corpo.text).toBeUndefined();
+  });
+});
+
+describe("/riepilogo, /backup, /schedine nel DO", () => {
+  const SITO_OK = (url: string[]) => ({ fetch: async (u: string) => { url.push(u); return json({ chiusa: false, consegnate: [{ giocatore: "dario", consegnata_il: "2026-11-22T08:00:00Z", pronostici: "NON DEVE USCIRE" }] }); } });
+
+  it("/riepilogo: manda il riepilogo anche se la giornata e' gia' stata inviata (forza), con [PROVA] e senza parse_mode", async () => {
+    rispostaSheets = { valueRanges: [GIOCATE_RIEPILOGO, CLASSIFICA, [["x"]], [["chiave", "valore"]]].map((values) => ({ values })) };
+    const { bot, st } = nuovoBot();
+    st.m.set("token_google", tokenValido);
+    st.m.set("ultimo_riepilogo", 12);
+    await invia(bot, messaggio(1, "/riepilogo"));
+    await svuotaAlarm(bot, st);
+    expect(messaggi()).toHaveLength(1);
+    expect(messaggi()[0]).toMatch(/^\[PROVA\] /);
+    expect(telegram()[0]!.corpo.parse_mode).toBeUndefined();
+    expect(chiamate.filter((c) => c.metodo !== "GET" && !c.url.includes("api.telegram.org") && !c.url.includes("oauth2"))).toEqual([]);
+  });
+
+  it("/backup: un documento all'owner, e solo letture su Sheets", async () => {
+    rispostaSheets = { valueRanges: [GIOCATE_RIEPILOGO, CLASSIFICA, [["x"]]].map((values) => ({ values })) };
+    const { bot, st } = nuovoBot();
+    st.m.set("token_google", tokenValido);
+    await invia(bot, messaggio(1, "/backup"));
+    await svuotaAlarm(bot, st);
+    expect(telegram().filter((c) => c.url.endsWith("sendDocument"))).toHaveLength(1);
+    expect(chiamate.filter((c) => c.metodo !== "GET" && !c.url.includes("api.telegram.org") && !c.url.includes("oauth2"))).toEqual([]);
+  });
+
+  it("/backup con Sheets rotto: «Backup fallito» e nessun documento", async () => {
+    errorePer = { pezzo: "sheets.googleapis.com", status: 403 };
+    const { bot, st } = nuovoBot();
+    st.m.set("token_google", tokenValido);
+    await invia(bot, messaggio(1, "/backup"));
+    await svuotaAlarm(bot, st);
+    expect(messaggi()[0]).toMatch(/^\[PROVA\] ⚠️ Backup fallito/);
+    expect(telegram().some((c) => c.url.endsWith("sendDocument"))).toBe(false);
+  });
+
+  it("/schedine G12: solo nomi e orari (R38), niente pronostici, [PROVA], senza parse_mode", async () => {
+    const richieste: string[] = [];
+    const { bot, st } = nuovoBot({ SITO: SITO_OK(richieste) });
+    await invia(bot, messaggio(1, "/schedine G12"));
+    await svuotaAlarm(bot, st);
+    expect(richieste).toEqual(["https://sito/api/consegne?giornata=12"]);
+    const t = messaggi()[0]!;
+    expect(t).toMatch(/^\[PROVA\] 📋 Schedine dal sito - Giornata 12/);
+    expect(t).toContain("DARIO: consegnata il 2026-11-22T08:00:00Z (UTC)");
+    expect(t).not.toContain("NON DEVE USCIRE");
+    expect(telegram()[0]!.corpo.parse_mode).toBeUndefined();
+  });
+
+  it("/schedine senza giornata usa quella corrente; sito giu': messaggio d'errore chiaro", async () => {
+    const { bot, st } = nuovoBot({ SITO: { fetch: async () => json({}, 500) } });
+    await invia(bot, messaggio(1, "/schedine"));
+    await svuotaAlarm(bot, st);
+    expect(messaggi()[0]).toBe("[PROVA] ❌ Non riesco a leggere le schedine dal sito.");
+  });
+
+  it("i tre comandi sono solo per l'owner: un altro utente non riceve nulla e non scrive in storage", async () => {
+    const { bot, st } = nuovoBot();
+    for (const [i, c] of ["/riepilogo", "/backup", "/schedine"].entries()) await invia(bot, messaggio(i + 1, c, ALTRO));
+    expect(chiamate).toEqual([]);
+    expect(st.m.size).toBe(0);
+  });
+});
+
+describe("difetti della revisione (tappa 3)", () => {
+  it("punto 3: se l'invio fallisce la voce `partite` e' gia' in coda", async () => {
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    await invia(bot, callback(2, "menu_manuale"));
+    errorePer = { pezzo: "sendMessage", status: 400 };
+    const errore = vi.spyOn(console, "error").mockImplementation(() => {});
+    await invia(bot, callback(3, "manualeg_12"));
+    errore.mockRestore();
+    expect((st.m.get("coda") as Voce[]).map((v) => v.passo)).toEqual(["partite"]);
+  });
+
+  it("punto 5: i dati di una giornata vecchia non si applicano alla scelta per un'altra giornata", async () => {
+    const squadre = (c: string) => ({ matches: [{ utcDate: "2026-11-22T14:00:00Z", homeTeam: { name: c }, awayTeam: { name: "Ospite" } }] });
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    await invia(bot, callback(2, "menu_manuale"));
+    await invia(bot, callback(3, "manualeg_10"));
+    await invia(bot, messaggio(4, "/start"));
+    await invia(bot, callback(5, "menu_manuale"));
+    await invia(bot, callback(6, "manualeg_11"));
+    rispostaFootball = squadre("SquadraG10");
+    await bot.alarm(); // voce di G10: va scartata
+    expect((st.m.get(CONV) as { attesa?: string }).attesa).toBe("partite_manuale");
+    rispostaFootball = squadre("SquadraG11");
+    await bot.alarm();
+    const stato = st.m.get(CONV) as { stato: string; giornata: string; partite: { casa_full: string }[] };
+    expect(stato.stato).toBe("SCELTA_PARTITA_MANUALE");
+    expect(stato.partite.map((p) => p.casa_full)).toEqual(["SquadraG11"]);
+  });
+
+  it("punto 6: /schedine con una giornata fuori da 1-38 risponde e non accoda niente", async () => {
+    const { bot, st } = nuovoBot();
+    for (const [i, g] of ["G0", "G39", "G99", "abc"].entries()) await invia(bot, messaggio(i + 1, `/schedine ${g}`));
+    expect(messaggi()).toEqual(Array(4).fill("Giornata non valida: usa /schedine G<numero da 1 a 38>"));
+    expect(st.m.get("coda") ?? []).toEqual([]);
+  });
+
+  it("punto 8: il passo `giornata` accoda due catene indipendenti, N e N-1", async () => {
+    const { bot, st } = nuovoBot();
+    st.m.set("coda", [{ quando: T0, passo: "giornata", argomenti: { chat: CHAT, giro: 5, catena: "giornata" } } satisfies Voce]);
+    await bot.alarm();
+    const coda = st.m.get("coda") as Voce[];
+    expect(coda.map((v) => [v.passo, v.argomenti.giornata, v.argomenti.giro, v.argomenti.precedente, v.argomenti.poi])).toEqual([
+      ["token", 12, "5-12", undefined, undefined], ["token", 11, "5-11", true, undefined],
+    ]);
   });
 });

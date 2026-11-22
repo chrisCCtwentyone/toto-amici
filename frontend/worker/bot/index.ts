@@ -1,6 +1,7 @@
 // Bot su Cloudflare, tappa 3: il Worker controlla solo il segreto, passa il corpo grezzo al DO e risponde subito 200.
 // Non scrive mai su Sheets ne' su KV, e non imposta mai il webhook di Telegram (lo fa l'utente a mano, solo sul bot di prova).
 import type { BotDO } from "./do";
+import { lavoriDovuti } from "./lavori";
 
 export { BotDO } from "./do";
 
@@ -53,8 +54,9 @@ export default {
     return new Response("Non trovato", { status: 404 });
   },
 
-  // Il cron sveglia il DO; la logica dei lavori arriva nei passi successivi.
+  // Il cron e' a */5, ma il DO si sveglia solo se uno slot e' dovuto (tabella in lavori.ts): niente sveglie a vuoto.
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(stub(env).cron(event.scheduledTime));
+    const dovuti = lavoriDovuti(event.scheduledTime);
+    if (dovuti.length) ctx.waitUntil(stub(env).cron(event.scheduledTime, dovuti));
   },
 };

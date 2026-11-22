@@ -1,6 +1,9 @@
 // Google per il bot: token OAuth tenuto nel DO e lettura piccola di Giocate!A:B. SOLO LETTURA (scope readonly di sheets.ts).
 import type { Cella } from "../calcolo";
-import { firmaJwt, richiediConRetry, type Credenziali } from "../sheets";
+import {
+  firmaJwt, fogliDaBatchGet, PERCORSO_ANAGRAFICA, PERCORSO_BATCH_CALCOLO, richiediConRetry, sheetIdGiocateDa,
+  type Credenziali, type FogliCalcolo,
+} from "../sheets";
 
 const URL_TOKEN = "https://oauth2.googleapis.com/token";
 const URL_FOGLI = "https://sheets.googleapis.com/v4/spreadsheets";
@@ -55,4 +58,45 @@ export async function leggiGiocateAB(idFoglio: string, token: string, fetchFn: F
   if (j.values === undefined) return [];
   if (!Array.isArray(j.values) || !j.values.every(Array.isArray)) throw new Error("Lettura Giocate: values non e' una matrice");
   return j.values as Cella[][];
+}
+
+async function getConToken(idFoglio: string, token: string, cosa: string, percorso: string, fetchFn: Fetch): Promise<unknown> {
+  const r = await richiediConRetry(cosa, `${URL_FOGLI}/${encodeURIComponent(idFoglio)}${percorso}`, { headers: { Authorization: `Bearer ${token}` } }, fetchFn);
+  return r.json();
+}
+
+/** Giocate, Classifica, Cassa e Stato in un batchGet (stessi range di esegui_calcolo_risultati), col token del DO. Solo GET. */
+export async function leggiFogliCalcoloConToken(idFoglio: string, token: string, fetchFn: Fetch): Promise<FogliCalcolo> {
+  return fogliDaBatchGet((await getConToken(idFoglio, token, "Lettura fogli", PERCORSO_BATCH_CALCOLO, fetchFn)) as { valueRanges?: { values?: unknown }[] });
+}
+
+/** sheetId del foglio Giocate, col token del DO. */
+export async function leggiSheetIdGiocateConToken(idFoglio: string, token: string, fetchFn: Fetch): Promise<number> {
+  return sheetIdGiocateDa((await getConToken(idFoglio, token, "Lettura anagrafica fogli", PERCORSO_ANAGRAFICA, fetchFn)) as Parameters<typeof sheetIdGiocateDa>[0]);
+}
+
+/** Giocate!A:G (partita in C, esito in G) come task_controlla_anomalie_partite. Solo GET. */
+export async function leggiGiocateAG(idFoglio: string, token: string, fetchFn: Fetch): Promise<Cella[][]> {
+  const url = `${URL_FOGLI}/${encodeURIComponent(idFoglio)}/values/${encodeURIComponent("Giocate!A:G")}`;
+  const r = await richiediConRetry("Lettura Giocate", url, { headers: { Authorization: `Bearer ${token}` } }, fetchFn);
+  const j = (await r.json()) as { values?: unknown };
+  if (j.values === undefined) return [];
+  if (!Array.isArray(j.values) || !j.values.every(Array.isArray)) throw new Error("Lettura Giocate: values non e' una matrice");
+  return j.values as Cella[][];
+}
+
+const PERCORSO_BATCH_BACKUP = `/values:batchGet?${["Giocate!A:I", "Classifica", "Cassa!A:D"].map((r) => `ranges=${encodeURIComponent(r)}`).join("&")}`;
+
+/** I tre fogli del backup (stessi range di task_backup_periodico), col token del DO. Solo GET; un foglio senza `values` e' []. */
+export async function leggiFogliBackupConToken(idFoglio: string, token: string, fetchFn: Fetch): Promise<{ giocate: Cella[][]; classifica: Cella[][]; cassa: Cella[][] }> {
+  const j = (await getConToken(idFoglio, token, "Lettura fogli backup", PERCORSO_BATCH_BACKUP, fetchFn)) as { valueRanges?: { values?: unknown }[] };
+  const v = j.valueRanges;
+  if (!Array.isArray(v) || v.length !== 3) throw new Error("Lettura fogli backup: risposta di Google inattesa (valueRanges)");
+  const valori = (i: number): Cella[][] => {
+    const x = v[i]?.values;
+    if (x === undefined || x === null) return [];
+    if (!Array.isArray(x) || !x.every(Array.isArray)) throw new Error("Lettura fogli backup: values non e' una matrice");
+    return x as Cella[][];
+  };
+  return { giocate: valori(0), classifica: valori(1), cassa: valori(2) };
 }

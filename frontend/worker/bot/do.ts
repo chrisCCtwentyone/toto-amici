@@ -1,47 +1,60 @@
 // BotDO: istanza unica, SQLite. Riceve gli update dal Worker, li gestisce uno alla volta e fa girare la coda dei passi.
 // Mai scritture su Sheets o KV, mai Gemini, mai il webhook impostato da qui. Sezioni 1-3 di docs/BOT-CLOUDFLARE-TAPPA3.md.
 import { DurableObject } from "cloudflare:workers";
-import { escapeMarkdown } from "../calcolo";
+import { calcolaGiornata, escapeMarkdown, rigaEDellaGiornata, type Cella, type EsitoCalcolo, type Partita } from "../calcolo";
 import { leggiAmbiente } from "../sheets";
-import { accoda, estraiScaduta, prossimoAlarm, type NomePasso, type Voce } from "./coda";
-import { giornataCorrente } from "./football";
-import { assicuraToken, leggiGiocateAB, scambiaTokenGoogle, type TokenGoogle } from "./google";
+import { accoda, catenaDi, eScaduta, estraiScaduta, passoSuccessivo, prossimoAlarm, type NomePasso, type Voce } from "./coda";
+import { transizione, type Evento, type StatoConversazione } from "./conversazione";
+import { confrontaConFoglio, testoConfronto } from "./confronto";
+import { giornataCorrente, partiteGiornata } from "./football";
+import { oraDiRoma, type LavoroDovuto } from "./lavori";
+import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, testoErrore, type Contesto } from "./passi-lavori";
+import {
+  assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
+} from "./google";
 import { giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
-import { inviaMessaggio, rispondiCallback, type Tastiera } from "./telegram";
+import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback } from "./telegram";
 import type { Env } from "./index";
 
 const CHIAVE_VISTI = "update_visti";
 const FINESTRA_VISTI = 200;
-const SCADENZA_VOCE_MS = 10 * 60_000;
 const SCADENZA_DATI_MS = 60 * 60_000;
 const CHIAVE_TOKEN = "token_google";
 const CHIAVE_CODA = "coda";
+const GIORNI_SEGNALIBRI = 7;
+const TESTO_RICONTROLLO = "🔁 *Ricontrollo giornata precedente*";
+const TESTO_PROMEMORIA_SALTATO = `${PREFISSO_PROVA}Promemoria schedine saltato: il bot era in ritardo di oltre 25 minuti sull'orario previsto.`;
 
 export const TESTO_NON_DISPONIBILE = "Non ancora disponibile sul bot di prova";
-const TESTO_MENU = "👋 *Menu Principale Toto-Amici*\nCosa vuoi fare?";
-const TESTO_ANNULLATO = "❌ Operazione annullata. Scrivi /start per riaprire il menu.";
 /** Comandi del bot vero non ancora portati: si risponde, non si ignora. */
-const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/backup", "/riepilogo", "/pubblica", "/password", "/correggi",
-  "/admin", "/schedine", "/importa", "/archiviastagione"]);
-
-// Stessa tastiera di start() in bot_telegram.py; chi scrive qui e' sempre l'owner, quindi c'e' anche il quarto bottone.
-const TASTIERA_MENU: Tastiera = [
-  [{ text: "📥 Carica Schedina", callback_data: "menu_carica" }],
-  [{ text: "⚽ Aggiorna Risultati & Punteggi", callback_data: "menu_aggiorna" }],
-  [{ text: "✍️ Inserisci Risultato Manuale", callback_data: "menu_manuale" }],
-  [{ text: "⚙️ Cambia Chiave API", callback_data: "menu_cambia_key" }],
-];
-
-// ponytail: catena fissa token -> leggi-piccola -> rispondi (solo /status); con piu' catene diventa una tabella per tipo di lavoro.
-const SUCCESSIVO: Record<NomePasso, NomePasso | null> = { token: "leggi-piccola", "leggi-piccola": "rispondi", rispondi: null };
+const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/pubblica", "/password", "/correggi", "/admin", "/importa", "/archiviastagione"]);
 
 interface Update {
   update_id?: unknown;
-  message?: { text?: string; from?: { id?: number }; chat?: { id?: number } };
-  callback_query?: { id?: string; from?: { id?: number }; message?: { chat?: { id?: number } } };
+  message?: { text?: string; photo?: { file_id?: string }[]; from?: { id?: number }; chat?: { id?: number } };
+  callback_query?: { id?: string; data?: string; from?: { id?: number }; message?: { message_id?: number; chat?: { id?: number } } };
 }
 
 const fetchDelMomento: typeof fetch = (input, init) => fetch(input, init);
+
+/** Quello che `leggi` salva e `calcola`/`confronta` rileggono. */
+interface DatiLettura {
+  giornata: number;
+  partite: Partita[];
+  /** Coppie [indice originale nel foglio Giocate, riga] delle sole righe della giornata. */
+  giocate: (readonly [number, Cella[]])[];
+  classifica: Cella[][] | null;
+  cassa: Cella[][] | null;
+  stato: Cella[][] | null;
+  sheetId: number;
+  salvato: number;
+}
+
+/** Primi 16 caratteri esadecimali dello SHA-256, come hashlib.sha256(...).hexdigest()[:16] del Python. */
+async function sha256Corto(testo: string): Promise<string> {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(testo));
+  return [...new Uint8Array(h)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export class BotDO extends DurableObject<Env> {
   /** Coda di promise: un update (o un alarm) alla volta, anche se arrivano insieme. */
@@ -66,23 +79,53 @@ export class BotDO extends DurableObject<Env> {
     void this.inSerie(() => this.gestisci(corpo));
   }
 
-  /** Sveglia dal cron: riarma l'alarm, scarta le voci scadute (avvisando l'owner) e pulisce i dati vecchi. */
-  async cron(orarioMs: number): Promise<void> {
+  /** Sveglia dal cron (solo se c'e' uno slot): scarta le voci scadute (avvisando l'owner), pulisce i dati vecchi e avvia i lavori dovuti. */
+  async cron(orarioMs: number, dovuti: readonly LavoroDovuto[] = []): Promise<void> {
     await this.inSerie(async () => {
       const scartate: Voce[] = [];
+      // Scaduta = pronta da troppo tempo (coda.ts): una voce nel futuro, come il promemoria programmato per ore, non lo e' mai.
       await this.modificaCoda((coda) => {
-        scartate.push(...coda.filter((v) => v.quando < orarioMs - SCADENZA_VOCE_MS));
-        return coda.filter((v) => v.quando >= orarioMs - SCADENZA_VOCE_MS);
+        scartate.push(...coda.filter((v) => eScaduta(v, orarioMs)));
+        return coda.filter((v) => !eScaduta(v, orarioMs));
       });
       for (const v of scartate) {
-        await this.avvisa(v, "Richiesta scaduta, riprova");
-        await this.ctx.storage.delete(`dati:${(v.argomenti as { giro?: number }).giro}`);
+        await this.avvisa(v, v.argomenti.programmato === true ? TESTO_PROMEMORIA_SALTATO : "Richiesta scaduta, riprova");
+        await this.pulisci(v);
       }
       const dati = await this.ctx.storage.list<{ salvato?: number }>({ prefix: "dati:" });
       for (const [chiave, d] of dati) {
         if (!(typeof d.salvato === "number" && d.salvato >= orarioMs - SCADENZA_DATI_MS)) await this.ctx.storage.delete(chiave);
       }
+      await this.cancellaSegnalibriVecchi(orarioMs);
+      for (const l of dovuti) await this.avviaLavoro(l);
     });
+  }
+
+  /** Toglie i segnalibri `fatto:<lavoro>:<data>:<slot>` con data di Roma piu' vecchia di 7 giorni. */
+  private async cancellaSegnalibriVecchi(orarioMs: number): Promise<void> {
+    const limite = oraDiRoma(orarioMs - GIORNI_SEGNALIBRI * 86_400_000).data;
+    const vecchi = [...(await this.ctx.storage.list({ prefix: "fatto:" })).keys()].filter((k) => (k.split(":")[2] ?? "") < limite);
+    if (vecchi.length) await this.ctx.storage.delete(vecchi);
+  }
+
+  /** Al piu' una volta per slot: il segnalibro si scrive PRIMA di avviare il lavoro (se questo muore, non si ripete). */
+  private async avviaLavoro(l: LavoroDovuto): Promise<void> {
+    if ((await this.ctx.storage.get(l.chiave)) !== undefined) return;
+    await this.ctx.storage.put(l.chiave, Date.now());
+    const chat = Number(this.env.ADMIN_ID);
+    if (!Number.isSafeInteger(chat) || chat <= 0) {
+      console.error("BotDO: ADMIN_ID mancante, lavoro automatico non avviato");
+      return;
+    }
+    // `giro` stringa: non collide mai con gli update_id (numeri) dei giri manuali; gli slot dei lavori sono tutti diversi.
+    const base = { chat, giro: `auto-${l.data}-${l.slot}`, automatico: true };
+    switch (l.lavoro) {
+      case "confronto": await this.avviaCatena("giornata", { ...base, catena: "giornata" }); break;
+      case "promemoria": await this.avviaCatena("programma", { ...base, catena: "programma" }); break;
+      case "anomalie": await this.avviaCatena("anomalie-partite", { ...base, catena: "anomalie" }); break;
+      case "riepilogo": await this.avviaCatena("token", { ...base, catena: "riepilogo" }); break;
+      case "backup": await this.avviaCatena("token", { ...base, catena: "backup" }); break;
+    }
   }
 
   private async avvisa(voce: Voce, testo: string): Promise<void> {
@@ -122,24 +165,60 @@ export class BotDO extends DurableObject<Env> {
     if (visti.includes(u.update_id) || (visti.length >= FINESTRA_VISTI && u.update_id < Math.min(...visti))) return;
     await this.ctx.storage.put(CHIAVE_VISTI, [...visti, u.update_id].sort((a, b) => a - b).slice(-FINESTRA_VISTI));
 
-    if (u.message?.text) await this.gestisciComando(token, u.update_id, u.message);
-    else if (u.callback_query) await this.gestisciCallback(token, u.callback_query);
+    if (u.message) await this.gestisciMessaggio(token, u.update_id, u.message);
+    else if (u.callback_query) await this.gestisciCallback(token, u.update_id, u.callback_query);
   }
 
-  private async gestisciComando(token: string, idUpdate: number, m: NonNullable<Update["message"]>): Promise<void> {
+  private async gestisciMessaggio(token: string, idUpdate: number, m: NonNullable<Update["message"]>): Promise<void> {
     const chat = m.chat?.id ?? m.from?.id;
-    if (typeof chat !== "number") return;
-    const comando = (m.text ?? "").trim().split(/\s/)[0]!.split("@")[0]!.toLowerCase();
-    if (comando === "/start") await inviaMessaggio(token, chat, TESTO_MENU, fetchDelMomento, TASTIERA_MENU);
-    else if (comando === "/cancel") await inviaMessaggio(token, chat, TESTO_ANNULLATO, fetchDelMomento);
-    else if (comando === "/status") await this.avviaCatena("token", { chat, giro: idUpdate });
-    else if (NON_PORTATI.has(comando)) await inviaMessaggio(token, chat, `${TESTO_NON_DISPONIBILE}: usa il bot vero.`, fetchDelMomento);
-    // Altro testo, foto, comandi sconosciuti: ignorati, come fa il bot vero fuori da una conversazione.
+    const utente = m.from?.id;
+    if (typeof chat !== "number" || typeof utente !== "number") return;
+    const testo = (m.text ?? "").trim();
+    if (!testo.startsWith("/")) {
+      // Testo libero e foto: contano solo dentro una conversazione (il resto la macchina a stati lo ignora, come il bot vero).
+      const fileId = m.photo?.at(-1)?.file_id;
+      if (testo) await this.conversazione(chat, utente, undefined, idUpdate, { tipo: "testo", testo });
+      else if (fileId) await this.conversazione(chat, utente, undefined, idUpdate, { tipo: "foto", file_id: fileId });
+      return;
+    }
+    const [primo = "", argomento] = testo.split(/\s+/);
+    const comando = primo.split("@")[0]!.toLowerCase();
+    const giro = idUpdate;
+    if (comando === "/start" || comando === "/cancel") {
+      await this.conversazione(chat, utente, undefined, idUpdate, { tipo: "comando", comando: comando.slice(1), owner: true });
+    } else if (comando === "/status") await this.avviaCatena("token", { chat, giro, catena: "status" });
+    else if (comando === "/riepilogo") await this.avviaCatena("token", { chat, giro, catena: "riepilogo", forza: true });
+    else if (comando === "/backup") await this.avviaCatena("token", { chat, giro, catena: "backup" });
+    else if (comando === "/schedine") {
+      const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
+      const n = Number(g);
+      if (argomento !== undefined && !(g && n >= 1 && n <= 38)) {
+        await inviaMessaggioSenzaFormato(token, chat, "Giornata non valida: usa /schedine G<numero da 1 a 38>", fetchDelMomento);
+        return;
+      }
+      await this.avviaCatena("schedine", { chat, giro, catena: "schedine", ...(g ? { giornata: n } : {}) });
+    } else if (NON_PORTATI.has(comando)) await inviaMessaggio(token, chat, `${TESTO_NON_DISPONIBILE}: usa il bot vero.`, fetchDelMomento);
+    // Comandi sconosciuti: ignorati, come fa il bot vero.
   }
 
-  private async gestisciCallback(token: string, c: NonNullable<Update["callback_query"]>): Promise<void> {
+  private async gestisciCallback(token: string, idUpdate: number, c: NonNullable<Update["callback_query"]>): Promise<void> {
     if (!c.id) return;
-    await rispondiCallback(token, c.id, TESTO_NON_DISPONIBILE, fetchDelMomento);
+    await rispondiCallback(token, c.id, undefined, fetchDelMomento);
+    const chat = c.message?.chat?.id ?? c.from?.id;
+    const utente = c.from?.id;
+    if (typeof chat !== "number" || typeof utente !== "number") return;
+    await this.conversazione(chat, utente, c.message?.message_id, idUpdate, { tipo: "callback", data: c.data ?? "" });
+  }
+
+  /** Un evento alla macchina a stati: legge `conv:<chat>:<utente>`, applica la transizione, salva (o cancella) e risponde. */
+  private async conversazione(chat: number, utente: number, idMessaggio: number | undefined, giro: number, evento: Evento): Promise<void> {
+    const stato = (await this.ctx.storage.get<StatoConversazione>(chiaveConversazione(chat, utente))) ?? null;
+    await applicaEsito(this.contesto(), chat, utente, idMessaggio, giro, transizione(stato, evento, Date.now()));
+  }
+
+  private contesto(): Contesto {
+    const adesso = Date.now();
+    return { env: this.env, storage: this.ctx.storage, adesso, token: () => this.tokenValido(adesso), accoda: (p, a, q) => this.avviaCatena(p, a, q) };
   }
 
   // --- Coda e alarm ---
@@ -154,8 +233,8 @@ export class BotDO extends DurableObject<Env> {
     return nuova;
   }
 
-  private avviaCatena(passo: NomePasso, argomenti: Record<string, unknown>): Promise<Voce[]> {
-    return this.modificaCoda((coda) => accoda(coda, { quando: Date.now(), passo, argomenti }));
+  private avviaCatena(passo: NomePasso, argomenti: Record<string, unknown>, quando = Date.now()): Promise<Voce[]> {
+    return this.modificaCoda((coda) => accoda(coda, { quando, passo, argomenti }));
   }
 
   /** Un passo per alarm: prende la prima voce scaduta, la esegue, accoda il seguente e rimette l'alarm sulla voce piu' vicina. */
@@ -172,8 +251,10 @@ export class BotDO extends DurableObject<Env> {
       const voce: Voce = scaduta;
       try {
         await this.eseguiPasso(voce);
-        const dopo = SUCCESSIVO[voce.passo];
-        if (dopo) await this.avviaCatena(dopo, voce.argomenti);
+        const dopo = passoSuccessivo(catenaDi(voce.argomenti), voce.passo);
+        // `programmato` vale solo per la prima voce (tolleranza di ritardo): i passi dopo sono voci normali.
+        const { programmato: _programmato, ...argomenti } = voce.argomenti;
+        if (dopo) await this.avviaCatena(dopo, argomenti);
       } catch (e) {
         await this.segnalaErrore(voce, e);
       }
@@ -183,8 +264,20 @@ export class BotDO extends DurableObject<Env> {
   private async segnalaErrore(voce: Voce, e: unknown): Promise<void> {
     const messaggio = e instanceof Error ? e.message : "errore";
     console.error(`BotDO: passo ${voce.passo} fallito: ${messaggio}`);
-    await this.ctx.storage.delete(`dati:${(voce.argomenti as { giro?: number }).giro}`);
-    await this.avvisa(voce, `❌ Errore durante il controllo dello status: ${escapeMarkdown(messaggio)}`);
+    await this.pulisci(voce);
+    const { giornata, automatico } = voce.argomenti as { giornata?: number; automatico?: boolean };
+    await this.avvisa(voce, testoErrore(catenaDi(voce.argomenti), messaggio, { giornata, automatico }));
+  }
+
+  /** Toglie dallo storage i dati intermedi di un giro (lettura e esito). */
+  private async pulisci(voce: Voce): Promise<void> {
+    const { giro } = voce.argomenti as { giro?: number | string };
+    await this.ctx.storage.delete([`dati:${giro}`, `dati:${giro}:esito`]);
+    // Un passo della conversazione che muore o scade lascia lo stato in attesa: lo si cancella, /start riparte da zero.
+    const { chat, utente } = voce.argomenti as { chat?: number; utente?: number };
+    if (catenaDi(voce.argomenti) === "partite" && typeof chat === "number" && typeof utente === "number") {
+      await this.ctx.storage.delete(chiaveConversazione(chat, utente));
+    }
   }
 
   // --- Passi ---
@@ -204,9 +297,18 @@ export class BotDO extends DurableObject<Env> {
   }
 
   private async eseguiPasso(voce: Voce): Promise<void> {
-    const { chat, giro } = voce.argomenti as { chat: number; giro: number };
+    const { chat, giro } = voce.argomenti as { chat: number; giro: number | string };
     const adesso = Date.now();
     switch (voce.passo) {
+      case "giornata": {
+        // Football-Data non risponde: si salta il giro e si avvisa l'owner (mai calcolare una giornata a caso).
+        const n = await giornataCorrente(this.env.FOOTBALL_DATA_KEY, fetchDelMomento);
+        if (n === null) throw new Error("giornata corrente non disponibile (Football-Data)");
+        // N e N-1 sono due catene indipendenti (come nel bot Python): se N fallisce, N-1 gira lo stesso.
+        await this.avviaCatena("token", { chat, giro: `${giro}-${n}`, catena: "confronto", giornata: n, automatico: true });
+        if (n > 1) await this.avviaCatena("token", { chat, giro: `${giro}-${n - 1}`, catena: "confronto", giornata: n - 1, automatico: true, precedente: true });
+        return;
+      }
       case "token":
         await this.tokenValido(adesso);
         return;
@@ -221,6 +323,59 @@ export class BotDO extends DurableObject<Env> {
         await this.ctx.storage.put(`dati:${giro}`, { giornata, presenti, salvato: adesso });
         return;
       }
+      case "leggi": {
+        const { giornata } = voce.argomenti as { giornata: number };
+        const token = await this.tokenValido(adesso);
+        const { idFoglio } = leggiAmbiente(this.env);
+        const partite = await partiteGiornata(this.env.FOOTBALL_DATA_KEY, giornata, fetchDelMomento);
+        const fogli = await leggiFogliCalcoloConToken(idFoglio, token.valore, fetchDelMomento);
+        const sheetId = await leggiSheetIdGiocateConToken(idFoglio, token.valore, fetchDelMomento);
+        // Di Giocate si tengono solo le righe della giornata, con l'indice originale (i range G{idx+1} devono restare giusti).
+        const giocate = (fogli.righeGiocate ?? []).flatMap((r, i) => (r.length && rigaEDellaGiornata(r[0], giornata) ? [[i, r] as const] : []));
+        const dati: DatiLettura = { giornata, partite, giocate, classifica: fogli.righeClassifica, cassa: fogli.righeCassa, stato: fogli.righeStato, sheetId, salvato: adesso };
+        await this.ctx.storage.put(`dati:${giro}`, dati);
+        return;
+      }
+      case "calcola": {
+        const dati = await this.ctx.storage.get<DatiLettura>(`dati:${giro}`);
+        if (!dati) throw new Error("dati della lettura assenti");
+        // Array SPARSO: i buchi li salta il forEach di calcolaGiornata, quindi idx e' l'indice vero del foglio.
+        const righeGiocate: Cella[][] = [];
+        for (const [i, r] of dati.giocate) righeGiocate[i] = [...r];
+        const { stili: _stili, ...esito } = calcolaGiornata({
+          giornata: dati.giornata, partite: dati.partite, righeStato: dati.stato, righeGiocate,
+          righeClassifica: dati.classifica, righeCassa: dati.cassa, sheetIdGiocate: dati.sheetId,
+        });
+        // Gli stili (colori) non servono al confronto e pesano: non si salvano.
+        await this.ctx.storage.put(`dati:${giro}:esito`, { ...esito, salvato: adesso } satisfies Omit<EsitoCalcolo, "stili"> & { salvato: number });
+        return;
+      }
+      case "confronta": {
+        const dati = await this.ctx.storage.get<DatiLettura>(`dati:${giro}`);
+        const esito = await this.ctx.storage.get<Omit<EsitoCalcolo, "stili">>(`dati:${giro}:esito`);
+        if (!dati || !esito) throw new Error("dati del calcolo assenti");
+        await this.pulisci(voce);
+        const token = this.env.TELEGRAM_TOKEN_PROVA;
+        if (!token) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
+        const diff = confrontaConFoglio(esito, dati.giocate, dati.classifica);
+        const { automatico, precedente } = voce.argomenti as { automatico?: boolean; precedente?: boolean };
+        if (!automatico) {
+          // Il giro manuale manda sempre tutto; nel bot vero non tocca l'impronta (solo l'auto update la usa).
+          await inviaMessaggio(token, chat, `[PROVA] ${esito.report}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `[PROVA] ${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+          return;
+        }
+        // Giro automatico: come task_aggiornamento_automatico, ma l'impronta e' per giornata (N e N-1 sono due giri separati).
+        const impronta = `${dati.giornata}|${await sha256Corto(esito.report)}`;
+        const chiave = `impronta:${dati.giornata}`;
+        if (impronta !== (await this.ctx.storage.get<string>(chiave)) || diff.length) {
+          const testo = precedente ? `${TESTO_RICONTROLLO}\n${esito.report}` : `⏰ **AUTO UPDATE (G.${dati.giornata})**\n\n${esito.report}`;
+          await inviaMessaggio(token, chat, `[PROVA] ${testo}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `[PROVA] ${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+          await this.ctx.storage.put(chiave, impronta); // dopo l'invio, come il Python: se l'invio fallisce si riprova al giro dopo
+        }
+        return;
+      }
       case "rispondi": {
         const dati = await this.ctx.storage.get<{ giornata: number | null; presenti: string[] }>(`dati:${giro}`);
         if (!dati) throw new Error("dati della lettura assenti");
@@ -231,6 +386,8 @@ export class BotDO extends DurableObject<Env> {
         await inviaMessaggio(token, chat, testo, fetchDelMomento);
         return;
       }
+      default:
+        await eseguiPassoLavoro(this.contesto(), voce.passo, voce.argomenti);
     }
   }
 }

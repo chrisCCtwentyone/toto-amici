@@ -122,6 +122,41 @@ Toto_Amici_Progetto/
 - **Passo 2 fatto (22/11, branch `bot-cf-tappa3`, non pubblicato)**: `frontend/wrangler.bot.jsonc` (Worker `toto-amici-bot-cf`, DO SQLite `BotDO`, cron `*/5`, binding `SITO`, niente KV/assets), `frontend/worker/bot/index.ts` (`/telegram` col segreto a tempo costante, per ora risponde solo 200; `/prova-do` TEMPORANEO col calcolo su una giornata sintetica), `frontend/worker/bot/do.ts`, `frontend/worker/bot-protezioni.test.ts` (11 prove: nome, niente KV/assets, niente scritture su Sheets, niente `setWebhook`, 403 senza segreto), `scripts/misura-cpu.sh` (solo HTTP; la CPU vera si legge da `cpuTime` nel tail). 510 test verdi. Prossimo: l'utente crea bot di prova e service account in sola lettura, poi pubblicazione del Worker di prova e misura.
 - **Misura della CPU (22/11, Worker di prova pubblicato dall'utente, 5 segreti caricati)**: con `wrangler tail`, il calcolo vero su una giornata sintetica (90 righe, 180 celle) nel Durable Object costa 3-4 ms a caldo e fino a 8-9 ms con il carico; il primo giro a freddo arriva a 18 ms. Tutti gli esiti `ok`, nessun `exceededCpu` neppure a 18 ms, né in richiesta né in alarm. Il Worker esterno sta a 0-1 ms. Il giro a vuoto di `do.ts` brucia molto meno della stima (`ms=500` ≈ 15 ms): per trovare il limite vero andrebbe alzato, ma non serve, perché il progetto a passi da 5 ms regge. Da sapere: `ms=0` diventa 50 (`|| 50`). Corretto anche `scripts/misura-cpu.sh`: l'apostrofo in `${1:?...}` rompeva la bash 3.2 del Mac.
 - **Passi 3-5 fatti (22/11, codice NON ancora pubblicato)**: `/prova-do` e `scripts/misura-cpu.sh` tolti. `/telegram` passa il corpo grezzo al DO (`riceviUpdate`, che torna subito) e risponde 200. Nel DO: dedup su una finestra degli ultimi 200 `update_id` (gestisce anche update fuori ordine), gestione in serie con catena di promise, risposta SOLO all'owner (nuovo segreto `ADMIN_ID`, intero come su Render; se manca il bot ignora tutti), `/start` col menu vero (i bottoni rispondono «Non ancora disponibile sul bot di prova»), `/cancel`, `/status` con testo identico a `status_command` (catena `token` → `leggi-piccola` → `rispondi`, lettura `Giocate!A:B` col service account in sola lettura). Coda `{quando, passo, argomenti}` in storage, un passo per alarm; il cron ogni 5 minuti riarma l'alarm, fa scadere le voci oltre 10 minuti (avviso «Richiesta scaduta, riprova») e pulisce i `dati:*` oltre 1 ora. `/diagnostica` saltata (su Render mescola memoria, keep-alive e Gemini). File nuovi in `frontend/worker/bot/`: `coda.ts`, `google.ts`, `football.ts`, `telegram.ts`, `status.ts`; prove in `bot-webhook.test.ts` (una vieta ogni chiamata a Sheets che non sia GET). 545 test verdi. **Da fare dall'utente** (da `frontend/`, sempre con `--config wrangler.bot.jsonc`): segreto `ADMIN_ID`, pubblicazione del Worker di prova, poi `getMe` (username di prova!), `setWebhook` con `secret_token`, `allowed_updates` message+callback_query, `max_connections=1`, `drop_pending_updates=true`, `getWebhookInfo`; poi `/start`, un bottone e `/status` dal bot di prova. **Fatto dall'utente il 22/11 sera**: ADMIN_ID caricato, Worker pubblicato, webhook collegato con `scripts/collega-webhook-prova.sh` (token digitato senza eco, segreto letto dal file nel backup, si ferma se lo username non è quello di prova); /start, bottoni e /status provati: funzionano. **Poi**: passi 6-11 (confronto, cron, promemoria, anomalie/riepilogo/backup, conversazioni, 2 giornate di osservazione).
+- **Altre decisioni dell'utente (22/11, domande 3, 4, 5, 7 e 12 del progetto)**:
+  - confronto automatico: messaggio solo se l'impronta cambia o se ci sono differenze col foglio;
+  - anomalie a orari fissi 00:10, 08:10, 12:10, 16:10, 20:10; il bot di prova tace dalle 02:00 alle 07:30, quindi niente 04:10;
+  - backup del lunedì portato, nello stesso formato di Render;
+  - le conversazioni a metà scadono dopo 24 ore.
+  Senza obiezioni dell'utente valgono le proposte del documento per le domande 6, 8 e 10: recupero di un lavoro entro 15 minuti e poi salto, mai Gemini sul bot di prova, service binding verso `/api/consegne`.
+- **Passi 6-10 fatti (22/11, codice NON ancora pubblicato)**. Tutto in `frontend/worker/bot/`, sempre in sola lettura, messaggi solo all'owner con «[PROVA] ».
+  - Orari in `lavori.ts`, ora di Roma con l'ora legale, recupero entro 15 minuti; segnalibri `fatto:<lavoro>:<data>:<slot>` scritti prima di partire e potati dopo 7 giorni:
+    - confronto: 01:03, 08:03, 17:33, 20:33, 23:03;
+    - promemoria: 10:02;
+    - anomalie: 00:10, 08:10, 12:10, 16:10, 20:10;
+    - riepilogo: 09:17;
+    - backup: lunedì 09:05.
+  - **Confronto** (`confronto.ts`): Giocate, Classifica e Cassa contro il foglio, tolleranza 0,005, al massimo 10 differenze mostrate. Il giro automatico fa N e N-1 come due catene indipendenti, ciascuna con la sua impronta `impronta:<g>`.
+  - **Promemoria** (`promemoria.ts`): alle 10:02 trova la prima partita del giorno e programma l'avviso 30 minuti prima, nella coda del DO, quindi regge un riavvio. Il sollecito con i nomi di chi manca viene da `/api/consegne` tramite service binding.
+  - **Anomalie** (`anomalie.ts`): non ripete quelle già segnalate (`ultime_anomalie_segnalate`).
+  - **Riepilogo** (`riepilogo.ts`, `ultimo_riepilogo`) e **backup** (`backup.ts`, nello stesso formato di Render). Il backup misurato su un finto fine stagione da 740 KB costa 1,8-2,5 ms.
+  - **Comandi** `/riepilogo`, `/backup`, `/schedine [G<n>]`. `/schedine` mostra solo nomi e orari e accetta solo G1-G38.
+  - **Conversazioni foto e risultato manuale** (`conversazione.ts`, macchina a stati pura): si fermano prima di Gemini e prima di qualsiasi scrittura («In tappa 3 non salvo: usa il bot vero»), scadono dopo 24 ore.
+  - **Revisione TypeScript**: niente di critico. Corretti sei punti:
+    - voce in coda prima dell'invio, così un errore di Telegram non blocca la conversazione;
+    - nomi squadra escapati (R14);
+    - dati arrivati in ritardo per un'altra giornata scartati;
+    - `/schedine` con una giornata non valida;
+    - N e N-1 indipendenti;
+    - un commento sbagliato in `telegram.ts`.
+  - **Rimasti di proposito**: più I/O nello stesso passo (conta la CPU, non le attese), backup in un solo valore di storage.
+  - **Python**: il backup su Render partiva di domenica (`days=(0,)`: in python-telegram-bot ≥ 20 lo 0 è la domenica). Ora `days=(1,)`, lunedì, come deciso dall'utente, con un test in `tests/test_invarianti.py`.
+  - Esito: 743 test vitest e 1163 pytest verdi, typecheck pulito.
+  - **Domande aperte per l'utente, non urgenti**:
+    - silenziare l'errore Football-Data nei giri automatici delle anomalie (fino a 5 al giorno);
+    - `/cancel` e bottoni vecchi senza risposta;
+    - `/schedine` usa la giornata corrente e mostra gli orari in UTC.
+  - **Prossimo, passo 11 (utente)**: pubblicare con `npx wrangler deploy --config wrangler.bot.jsonc` da `frontend/` e osservare 2 giornate.
+- **Cartelle spostate (22/11 sera)**: tutti i progetti ora sono in `~/Desktop/Progetti Claude/`. Il collegamento del worktree tappa 3 è stato rifatto a mano, perché git 2.15 non ha `worktree repair`.
 
 ### 22/11/2026 — Bot su Cloudflare, tappa 2: lettura di Google Sheets dal Worker (sola lettura, nessun impatto sulla produzione)
 

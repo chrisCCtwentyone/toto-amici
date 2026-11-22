@@ -179,11 +179,8 @@ async function chiediSheets(env: AmbienteSheets, cosa: string, percorso: string,
 
 const eMatrice = (v: unknown): v is Cella[][] => Array.isArray(v) && v.every(Array.isArray);
 
-/** Una sola richiesta per tutti i fogli di calcolaGiornata. `values` assente (foglio vuoto) = null, come si aspetta calcolaGiornata. */
-export async function leggiFogliCalcolo(env: AmbienteSheets, fetchFn: Fetch = fetch, attesa?: Attesa): Promise<FogliCalcolo> {
-  const query = RANGE_CALCOLO.map((r) => `ranges=${encodeURIComponent(r)}`).join("&");
-  const j = (await chiediSheets(env, "Lettura fogli", `/values:batchGet?${query}`, fetchFn, attesa)) as
-    { valueRanges?: { values?: unknown }[] };
+/** Legge la risposta di batchGet sui RANGE_CALCOLO. `values` assente (foglio vuoto) = null, come si aspetta calcolaGiornata. */
+export function fogliDaBatchGet(j: { valueRanges?: { values?: unknown }[] }): FogliCalcolo {
   const v = j.valueRanges;
   if (!Array.isArray(v) || v.length !== RANGE_CALCOLO.length) throw new Error("Lettura fogli: risposta di Google inattesa (valueRanges)");
   const valori = (i: number): Cella[][] | null => {
@@ -195,11 +192,26 @@ export async function leggiFogliCalcolo(env: AmbienteSheets, fetchFn: Fetch = fe
   return { righeGiocate: valori(0), righeClassifica: valori(1), righeCassa: valori(2), righeStato: valori(3) };
 }
 
-/** sheetId del foglio Giocate (serve solo a calcolaGiornata per i colori). Come id_foglio_giocate del bot, ma con `fields` per non scaricare l'anagrafica intera. */
-export async function leggiSheetIdGiocate(env: AmbienteSheets, fetchFn: Fetch = fetch, attesa?: Attesa): Promise<number> {
-  const j = (await chiediSheets(env, "Lettura anagrafica fogli", `?fields=${encodeURIComponent("sheets.properties(title,sheetId)")}`, fetchFn, attesa)) as
-    { sheets?: { properties?: { title?: string; sheetId?: number } }[] };
+/** Il percorso del batchGet sui RANGE_CALCOLO (dopo l'id del foglio). */
+export const PERCORSO_BATCH_CALCOLO = `/values:batchGet?${RANGE_CALCOLO.map((r) => `ranges=${encodeURIComponent(r)}`).join("&")}`;
+/** Il percorso dell'anagrafica dei fogli, ridotta a titolo e sheetId. */
+export const PERCORSO_ANAGRAFICA = `?fields=${encodeURIComponent("sheets.properties(title,sheetId)")}`;
+
+/** Una sola richiesta per tutti i fogli di calcolaGiornata. */
+export async function leggiFogliCalcolo(env: AmbienteSheets, fetchFn: Fetch = fetch, attesa?: Attesa): Promise<FogliCalcolo> {
+  return fogliDaBatchGet((await chiediSheets(env, "Lettura fogli", PERCORSO_BATCH_CALCOLO, fetchFn, attesa)) as { valueRanges?: { values?: unknown }[] });
+}
+
+type Anagrafica = { sheets?: { properties?: { title?: string; sheetId?: number } }[] };
+
+/** sheetId del foglio Giocate dalla risposta dell'anagrafica. */
+export function sheetIdGiocateDa(j: Anagrafica): number {
   const foglio = j.sheets?.find((f) => String(f.properties?.title).toLowerCase() === "giocate");
   if (typeof foglio?.properties?.sheetId !== "number") throw new Error("Foglio Giocate non trovato");
   return foglio.properties.sheetId;
+}
+
+/** sheetId del foglio Giocate (serve solo a calcolaGiornata per i colori). Come id_foglio_giocate del bot, ma con `fields` per non scaricare l'anagrafica intera. */
+export async function leggiSheetIdGiocate(env: AmbienteSheets, fetchFn: Fetch = fetch, attesa?: Attesa): Promise<number> {
+  return sheetIdGiocateDa((await chiediSheets(env, "Lettura anagrafica fogli", PERCORSO_ANAGRAFICA, fetchFn, attesa)) as Anagrafica);
 }

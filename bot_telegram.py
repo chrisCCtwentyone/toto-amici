@@ -4682,8 +4682,10 @@ def main():
     app.job_queue.run_repeating(task_pubblica_snapshot, interval=INTERVALLO_PUBBLICAZIONE_S,
                                 first=prossimo_orario_pubblicazione(datetime.now(pytz.UTC)))
 
-    # Backup settimanale (lunedì mattina, orario tranquillo) inviato come documento all'admin
-    app.job_queue.run_daily(task_backup_periodico, time=dt_time(hour=9, minute=0, tzinfo=tz), days=(0,))
+    # Backup settimanale (lunedì mattina, orario tranquillo) inviato come documento all'admin.
+    # Dalla versione 20 di python-telegram-bot days=0 è la DOMENICA (non più il lunedì): il lunedì è 1.
+    # Decisione dell'utente del 22/11/2026: backup di lunedì (lo stesso giorno del bot su Cloudflare).
+    app.job_queue.run_daily(task_backup_periodico, time=dt_time(hour=9, minute=0, tzinfo=tz), days=(1,))
 
     # Riepilogo di fine giornata per WhatsApp: controllato ogni mattina, si invia da
     # solo (una volta sola) appena la giornata risulta completamente conclusa

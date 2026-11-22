@@ -634,3 +634,13 @@ class TestInvarianteRigheTroncate:
         righe = self.RIGHE + [["Giornata 11"], ["Giornata 11", "PAOLO"], ["Giornata 11", "", "Milan - Inter", "", "1"]]
         v = self._calcola([_come_la_restituisce_sheets(r) for r in righe], monkeypatch)
         assert not any(k in v for k in ("Giocate!G6", "Giocate!G7", "Giocate!G8"))
+
+
+def test_il_backup_settimanale_e_registrato_di_lunedi():
+    """python-telegram-bot 20: days=(0,) e' la domenica, il lunedi' e' (1,). Scelta dell'utente del 22/11/2026."""
+    import inspect
+    import re
+    sorgente = inspect.getsource(bt.main)
+    m = re.search(r"run_daily\(task_backup_periodico,[^\n]*days=\((\d),\)", sorgente)
+    assert m is not None, "backup settimanale non registrato con days=(...)"
+    assert m.group(1) == "1"
