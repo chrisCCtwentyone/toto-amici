@@ -10,7 +10,7 @@
 # Se una chiamata risponde 5xx / "exceeded CPU", il limite del DO e' 10 ms.
 set -euo pipefail
 
-URL="${1:?manca l'URL del Worker, es. https://toto-amici-bot-cf.<account>.workers.dev}"
+URL="${1:?manca URL del Worker, es. https://toto-amici-bot-cf.<account>.workers.dev}"
 MS="${2:-50}"
 GIRI="${3:-5}"
 : "${PROVA_SECRET:?manca la variabile PROVA_SECRET}"
