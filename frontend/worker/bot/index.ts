@@ -1,5 +1,5 @@
 // Bot su Cloudflare, tappa 3: il Worker controlla solo il segreto, passa il corpo grezzo al DO e risponde subito 200.
-// Non scrive mai su Sheets ne' su KV, e non imposta mai il webhook di Telegram (lo fa l'utente a mano, solo sul bot di prova).
+// Su Sheets scrive solo in ombra, e solo su una copia (scrittura.ts); mai su KV; non imposta mai il webhook di Telegram (lo fa l'utente a mano, solo sul bot di prova).
 import type { BotDO } from "./do";
 import { lavoriDovuti } from "./lavori";
 
@@ -15,6 +15,8 @@ export interface Env {
   /** JSON del service account di SOLA LETTURA (Visualizzatore sul foglio). */
   GOOGLE_SERVICE_ACCOUNT?: string;
   SPREADSHEET_ID?: string;
+  /** ID della COPIA del foglio, su cui (e solo su cui) il bot di prova scrive in ombra. Rifiutato se uguale a SPREADSHEET_ID. */
+  SPREADSHEET_ID_COPIA?: string;
   FOOTBALL_DATA_KEY?: string;
   /** ID Telegram dell'owner, stesso formato di ADMIN_ID su Render (intero). Solo lui puo' usare il bot di prova. */
   ADMIN_ID?: string;

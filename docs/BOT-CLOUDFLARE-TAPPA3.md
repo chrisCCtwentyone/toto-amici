@@ -476,3 +476,15 @@ Ogni passo si chiude con un commit sul branch, un deploy con `--config` e la ver
 - `/Users/silviochristianbenanti/Desktop/Toto_Amici_Progetto/scripts/pubblica.sh`
 - `/Users/silviochristianbenanti/Desktop/Toto_Amici_Progetto/docs/REGOLE-OPERATIVE-DETTAGLIO.md`
 - `/Users/silviochristianbenanti/Desktop/Toto_Amici_tappa2/PROJECT_LOG.md`
+
+## 10. Scrittura in ombra su una copia del foglio (piano di sostituzione, tappa 3 — 29/11/2026)
+
+Il bot di prova può ora scrivere il risultato del calcolo, ma **solo su una copia** del foglio (`SPREADSHEET_ID_COPIA`).
+
+- `worker/bot/scrittura.ts` è l'unico file del bot che scrive su Sheets (4 scritture come `esegui_calcolo_risultati`: Giocate G/I, colori colonna G, `Classifica!A1`, `Cassa!A:D`, tutte USER_ENTERED).
+- Guardia: `idCopiaSicuro` rifiuta se l'ID della copia manca o è uguale a `SPREADSHEET_ID`; le funzioni di scrittura accettano solo il tipo `IdCopia` che nasce da lì. In più il service account è Visualizzatore sul foglio vero.
+- Token di scrittura (scope `spreadsheets`) a parte (`token_google_scrittura` nel DO) e in un passo a sé: la firma pesa ~8 ms.
+- Catena `ombra`: `token → token-scrittura → leggi → scrivi-ombra → verifica-ombra`. `verifica-ombra` rilegge la **copia** e la confronta con il calcolo (`confrontaConFoglio`): «[PROVA] ✍️ Scrittura in ombra G.n … 0 differenze».
+- Avvio: `/ombra G<n>` (owner), e dopo ogni giro automatico del confronto se la copia è configurata (avvisa solo se qualcosa è cambiato).
+- Prova della tappa: per 2 giornate la copia, dopo la scrittura, torna con 0 differenze; il confronto copia-vs-foglio vero (scritto da Render) resta quello già esistente (calcolo-vs-foglio vero).
+- Test: `bot-scrittura.test.ts`, `bot-protezioni.test.ts` (scrittura solo da `scrittura.ts`), `bot-cron.test.ts` («scrittura in ombra»).

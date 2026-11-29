@@ -1,8 +1,8 @@
 // BotDO: istanza unica, SQLite. Riceve gli update dal Worker, li gestisce uno alla volta e fa girare la coda dei passi.
-// Mai scritture su Sheets o KV, mai Gemini, mai il webhook impostato da qui. Sezioni 1-3 di docs/BOT-CLOUDFLARE-TAPPA3.md.
+// Su Sheets scrive solo in ombra su una copia (scrittura.ts); mai KV, mai Gemini, mai il webhook impostato da qui. Sezioni 1-3 di docs/BOT-CLOUDFLARE-TAPPA3.md.
 import { DurableObject } from "cloudflare:workers";
 import { calcolaGiornata, escapeMarkdown, rigaEDellaGiornata, type Cella, type EsitoCalcolo, type Partita } from "../calcolo";
-import { leggiAmbiente } from "../sheets";
+import { leggiAmbiente, SCOPE_SCRITTURA } from "../sheets";
 import { accoda, catenaDi, eScaduta, estraiScaduta, passoSuccessivo, prossimoAlarm, type NomePasso, type Voce } from "./coda";
 import { transizione, type Evento, type StatoConversazione } from "./conversazione";
 import { confrontaConFoglio, testoConfronto } from "./confronto";
@@ -12,6 +12,7 @@ import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, t
 import {
   assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
 } from "./google";
+import { idCopiaSicuro, scriviEsitoSuCopia } from "./scrittura";
 import { giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
 import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback } from "./telegram";
 import type { Env } from "./index";
@@ -20,6 +21,7 @@ const CHIAVE_VISTI = "update_visti";
 const FINESTRA_VISTI = 200;
 const SCADENZA_DATI_MS = 60 * 60_000;
 const CHIAVE_TOKEN = "token_google";
+const CHIAVE_TOKEN_SCRITTURA = "token_google_scrittura";
 const CHIAVE_CODA = "coda";
 const GIORNI_SEGNALIBRI = 7;
 const TESTO_RICONTROLLO = "🔁 *Ricontrollo giornata precedente*";
@@ -60,6 +62,7 @@ export class BotDO extends DurableObject<Env> {
   /** Coda di promise: un update (o un alarm) alla volta, anche se arrivano insieme. */
   private catena: Promise<void> = Promise.resolve();
   private tokenInMemoria: TokenGoogle | null = null;
+  private tokenScritturaInMemoria: TokenGoogle | null = null;
 
   /** Mette `lavoro` in fila; non fallisce mai (l'errore si scrive nel log), cosi' la catena non si blocca. */
   private inSerie(lavoro: () => Promise<void>): Promise<void> {
@@ -197,6 +200,14 @@ export class BotDO extends DurableObject<Env> {
         return;
       }
       await this.avviaCatena("schedine", { chat, giro, catena: "schedine", ...(g ? { giornata: n } : {}) });
+    } else if (comando === "/ombra") {
+      const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
+      const n = Number(g);
+      if (!(g && n >= 1 && n <= 38)) {
+        await inviaMessaggioSenzaFormato(token, chat, "Usa /ombra G<numero da 1 a 38>: scrive il calcolo sulla copia del foglio e la rilegge.", fetchDelMomento);
+        return;
+      }
+      await this.avviaCatena("token", { chat, giro, catena: "ombra", giornata: n });
     } else if (NON_PORTATI.has(comando)) await inviaMessaggio(token, chat, `${TESTO_NON_DISPONIBILE}: usa il bot vero.`, fetchDelMomento);
     // Comandi sconosciuti: ignorati, come fa il bot vero.
   }
@@ -296,6 +307,27 @@ export class BotDO extends DurableObject<Env> {
     return token;
   }
 
+  /** Come `tokenValido`, ma con lo scope di scrittura (usato solo dalla scrittura in ombra). */
+  private async tokenScrittura(adesso: number): Promise<TokenGoogle> {
+    const { credenziali } = leggiAmbiente(this.env);
+    this.tokenScritturaInMemoria ??= (await this.ctx.storage.get<TokenGoogle>(CHIAVE_TOKEN_SCRITTURA)) ?? null;
+    const { token, rinnovato } = await assicuraToken(this.tokenScritturaInMemoria, adesso,
+      () => scambiaTokenGoogle(credenziali, adesso, fetchDelMomento, SCOPE_SCRITTURA));
+    this.tokenScritturaInMemoria = token;
+    if (rinnovato) await this.ctx.storage.put(CHIAVE_TOKEN_SCRITTURA, token);
+    return token;
+  }
+
+  /** Il calcolo della giornata dai dati letti (array SPARSO: i buchi li salta calcolaGiornata, cosi' idx e' l'indice vero del foglio). */
+  private calcolaDaDati(dati: DatiLettura): EsitoCalcolo {
+    const righeGiocate: Cella[][] = [];
+    for (const [i, r] of dati.giocate) righeGiocate[i] = [...r];
+    return calcolaGiornata({
+      giornata: dati.giornata, partite: dati.partite, righeStato: dati.stato, righeGiocate,
+      righeClassifica: dati.classifica, righeCassa: dati.cassa, sheetIdGiocate: dati.sheetId,
+    });
+  }
+
   private async eseguiPasso(voce: Voce): Promise<void> {
     const { chat, giro } = voce.argomenti as { chat: number; giro: number | string };
     const adesso = Date.now();
@@ -307,6 +339,10 @@ export class BotDO extends DurableObject<Env> {
         // N e N-1 sono due catene indipendenti (come nel bot Python): se N fallisce, N-1 gira lo stesso.
         await this.avviaCatena("token", { chat, giro: `${giro}-${n}`, catena: "confronto", giornata: n, automatico: true });
         if (n > 1) await this.avviaCatena("token", { chat, giro: `${giro}-${n - 1}`, catena: "confronto", giornata: n - 1, automatico: true, precedente: true });
+        // Scrittura in ombra solo se c'e' una copia configurata (idCopiaSicuro nei passi rifiuta comunque l'ID del foglio vero).
+        if (this.env.SPREADSHEET_ID_COPIA?.trim()) {
+          await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n}`, catena: "ombra", giornata: n, automatico: true });
+        }
         return;
       }
       case "token":
@@ -339,13 +375,7 @@ export class BotDO extends DurableObject<Env> {
       case "calcola": {
         const dati = await this.ctx.storage.get<DatiLettura>(`dati:${giro}`);
         if (!dati) throw new Error("dati della lettura assenti");
-        // Array SPARSO: i buchi li salta il forEach di calcolaGiornata, quindi idx e' l'indice vero del foglio.
-        const righeGiocate: Cella[][] = [];
-        for (const [i, r] of dati.giocate) righeGiocate[i] = [...r];
-        const { stili: _stili, ...esito } = calcolaGiornata({
-          giornata: dati.giornata, partite: dati.partite, righeStato: dati.stato, righeGiocate,
-          righeClassifica: dati.classifica, righeCassa: dati.cassa, sheetIdGiocate: dati.sheetId,
-        });
+        const { stili: _stili, ...esito } = this.calcolaDaDati(dati);
         // Gli stili (colori) non servono al confronto e pesano: non si salvano.
         await this.ctx.storage.put(`dati:${giro}:esito`, { ...esito, salvato: adesso } satisfies Omit<EsitoCalcolo, "stili"> & { salvato: number });
         return;
@@ -374,6 +404,41 @@ export class BotDO extends DurableObject<Env> {
           await inviaMessaggio(token, chat, `[PROVA] ${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
           await this.ctx.storage.put(chiave, impronta); // dopo l'invio, come il Python: se l'invio fallisce si riprova al giro dopo
         }
+        return;
+      }
+      case "token-scrittura":
+        idCopiaSicuro(this.env); // senza copia valida non si firma nemmeno il token di scrittura
+        await this.tokenScrittura(adesso);
+        return;
+      case "scrivi-ombra": {
+        const dati = await this.ctx.storage.get<DatiLettura>(`dati:${giro}`);
+        if (!dati) throw new Error("dati della lettura assenti");
+        const esito = this.calcolaDaDati(dati);
+        const idCopia = idCopiaSicuro(this.env);
+        await scriviEsitoSuCopia(idCopia, esito, (await this.tokenScrittura(adesso)).valore, fetchDelMomento);
+        const { stili: _stili, ...senzaStili } = esito;
+        await this.ctx.storage.put(`dati:${giro}:esito`, { ...senzaStili, salvato: adesso } satisfies Omit<EsitoCalcolo, "stili"> & { salvato: number });
+        return;
+      }
+      case "verifica-ombra": {
+        const dati = await this.ctx.storage.get<DatiLettura>(`dati:${giro}`);
+        const esito = await this.ctx.storage.get<Omit<EsitoCalcolo, "stili">>(`dati:${giro}:esito`);
+        if (!dati || !esito) throw new Error("dati della scrittura in ombra assenti");
+        await this.pulisci(voce);
+        const token = this.env.TELEGRAM_TOKEN_PROVA;
+        if (!token) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
+        // Rilegge la COPIA (non il foglio vero) e confronta quello che c'e' scritto con quello calcolato: prova che la scrittura e' arrivata uguale.
+        const copia = await leggiFogliCalcoloConToken(idCopiaSicuro(this.env), (await this.tokenValido(adesso)).valore, fetchDelMomento);
+        const giocateCopia = (copia.righeGiocate ?? []).flatMap((r, i) => (r.length && rigaEDellaGiornata(r[0], dati.giornata) ? [[i, r] as const] : []));
+        const diff = confrontaConFoglio(esito, giocateCopia, copia.righeClassifica);
+        const { automatico } = voce.argomenti as { automatico?: boolean };
+        const impronta = `${dati.giornata}|${await sha256Corto(JSON.stringify([esito.celle, esito.classifica, esito.cassaNuove]))}`;
+        const chiave = `impronta-ombra:${dati.giornata}`;
+        // Giro automatico: si scrive a ogni giro, ma si avvisa solo se qualcosa e' cambiato o la rilettura non torna.
+        if (automatico && impronta === (await this.ctx.storage.get<string>(chiave)) && !diff.length) return;
+        const riga = `${esito.celle.length / 2} righe di Giocate, ${esito.classifica?.length ?? 0} di Classifica, ${esito.cassaNuove.length} nuove di Cassa`;
+        await inviaMessaggio(token, chat, `[PROVA] ✍️ Scrittura in ombra G.${dati.giornata} sulla COPIA del foglio: ${riga}.\n${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+        await this.ctx.storage.put(chiave, impronta);
         return;
       }
       case "rispondi": {

@@ -1,7 +1,7 @@
 // Tappa 2 del bot su Cloudflare: accesso a Google Sheets dal Worker, SOLO LETTURA.
 // Non e' importato da index.ts ne' collegato a rotte: il sito pubblicato non cambia.
-// Lo scope e' spreadsheets.readonly, quindi anche per errore da qui non si puo' scrivere.
-// Nessuna funzione di scrittura in questa tappa (arrivano con la tappa 4).
+// Lo scope di default e' spreadsheets.readonly, quindi anche per errore da qui non si puo' scrivere.
+// Nessuna funzione di scrittura in questo file: la scrittura in ombra sta in bot/scrittura.ts (scope a parte).
 //
 // Rifa' in TypeScript quello che fa googleapiclient nel bot: token OAuth del service
 // account (JWT RS256 firmato con WebCrypto), `values:batchGet`, e il retry di
@@ -9,6 +9,8 @@
 import type { Cella } from "./calcolo";
 
 export const SCOPE_SOLA_LETTURA = "https://www.googleapis.com/auth/spreadsheets.readonly";
+/** Solo per la scrittura in ombra su una copia del foglio (bot/scrittura.ts): mai usato dalle letture. */
+export const SCOPE_SCRITTURA = "https://www.googleapis.com/auth/spreadsheets";
 const URL_TOKEN = "https://oauth2.googleapis.com/token";
 const URL_SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
 const TENTATIVI_RETRY = 3; // come num_retries=3: 1 chiamata + fino a 3 ripetizioni
@@ -75,7 +77,7 @@ function pemInDer(pem: string): ArrayBuffer {
 }
 
 /** JWT firmato per lo scambio col token endpoint. `ora` in secondi Unix. */
-export async function firmaJwt(cred: Credenziali, ora: number): Promise<string> {
+export async function firmaJwt(cred: Credenziali, ora: number, scope: string = SCOPE_SOLA_LETTURA): Promise<string> {
   let chiave: CryptoKey;
   try {
     chiave = await crypto.subtle.importKey("pkcs8", pemInDer(cred.private_key),
@@ -84,7 +86,7 @@ export async function firmaJwt(cred: Credenziali, ora: number): Promise<string> 
     throw new Error("private_key del service account non leggibile (PEM pkcs8 atteso)");
   }
   const testo = `${base64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.` +
-    base64url(JSON.stringify({ iss: cred.client_email, scope: SCOPE_SOLA_LETTURA, aud: URL_TOKEN, iat: ora, exp: ora + 3600 }));
+    base64url(JSON.stringify({ iss: cred.client_email, scope, aud: URL_TOKEN, iat: ora, exp: ora + 3600 }));
   const firma = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", chiave, new TextEncoder().encode(testo));
   return `${testo}.${base64url(firma)}`;
 }

@@ -1,4 +1,4 @@
-// Google per il bot: token OAuth tenuto nel DO e lettura piccola di Giocate!A:B. SOLO LETTURA (scope readonly di sheets.ts).
+// Google per il bot: token OAuth tenuto nel DO e letture. Questo file non scrive mai (le scritture sono in scrittura.ts).
 import type { Cella } from "../calcolo";
 import {
   firmaJwt, fogliDaBatchGet, PERCORSO_ANAGRAFICA, PERCORSO_BATCH_CALCOLO, richiediConRetry, sheetIdGiocateDa,
@@ -22,9 +22,9 @@ type Fetch = typeof fetch;
 export type Scambio = () => Promise<TokenGoogle>;
 
 /** Firma il JWT e lo scambia con un access token (la parte costosa: ~8 ms a freddo, ~1 a caldo). */
-export async function scambiaTokenGoogle(cred: Credenziali, adessoMs: number, fetchFn: Fetch): Promise<TokenGoogle> {
+export async function scambiaTokenGoogle(cred: Credenziali, adessoMs: number, fetchFn: Fetch, scope?: string): Promise<TokenGoogle> {
   const ora = Math.floor(adessoMs / 1000);
-  const corpo = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: await firmaJwt(cred, ora) });
+  const corpo = new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: await firmaJwt(cred, ora, scope) });
   const r = await richiediConRetry("Token Google", URL_TOKEN, {
     method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: corpo,
   }, fetchFn);

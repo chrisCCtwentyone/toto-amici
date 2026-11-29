@@ -598,3 +598,55 @@ describe("lavori programmati nel DO (solo owner, solo letture, [PROVA])", () => 
     });
   });
 });
+
+describe("scrittura in ombra: /ombra G12", () => {
+  const messaggio = (id: number, testo: string) => JSON.stringify({ update_id: id, message: { text: testo, from: { id: OWNER }, chat: { id: OWNER } } });
+  const botConCopia = (idCopia: string | undefined) => {
+    const st = storageFinto();
+    st.m.set("token_google", tokenValido);
+    st.m.set("token_google_scrittura", tokenValido);
+    const env = { ADMIN_ID: String(OWNER), TELEGRAM_TOKEN_PROVA: "tg-finto", FOOTBALL_DATA_KEY: "fd-finta", SPREADSHEET_ID: "foglio-finto",
+      ...(idCopia ? { SPREADSHEET_ID_COPIA: idCopia } : {}),
+      GOOGLE_SERVICE_ACCOUNT: JSON.stringify({ client_email: "sa@finto.invalid", private_key: "chiave-finta" }) };
+    return { bot: new (BotDO as unknown as new (c: unknown, e: unknown) => BotDO)({ storage: st.api }, env), st };
+  };
+  const scritture = () => chiamate.filter((c) => c.metodo !== "GET" && c.url.includes("sheets.googleapis.com"));
+  const testi = () => telegram().filter((c) => metodo(c) === "sendMessage").map((c) => String(c.corpo.text));
+
+  it("scrive solo sulla copia, mai sul foglio vero, e la rilettura da' 0 differenze", async () => {
+    // La copia, dopo la scrittura, e' come il foglio dopo Render: la rilettura la riceve cosi'.
+    foglio = foglioDopoRender(calcolaCompleto());
+    const { bot, st } = botConCopia("copia-finta");
+    await invia(bot, messaggio(1, "/ombra G12"));
+    await svuotaAlarm(bot, st);
+    const sc = scritture();
+    expect(sc.length).toBeGreaterThan(0);
+    for (const c of sc) { expect(c.url).toContain("/copia-finta"); expect(c.url).not.toContain("foglio-finto"); }
+    expect(sc.map((c) => c.url).some((u) => u.includes("values:batchUpdate"))).toBe(true);
+    expect(testi().some((t) => /^\[PROVA\] ✍️ Scrittura in ombra G\.12 sulla COPIA/.test(t) && /0 differenze/.test(t))).toBe(true);
+  });
+
+  it("copia uguale al foglio vero: nessuna scrittura, nessun token di scrittura firmato", async () => {
+    const { bot, st } = botConCopia("foglio-finto");
+    st.m.delete("token_google_scrittura");
+    await invia(bot, messaggio(2, "/ombra G12"));
+    await svuotaAlarm(bot, st);
+    expect(scritture()).toEqual([]);
+    expect(st.m.has("token_google_scrittura")).toBe(false);
+  });
+
+  it("copia non configurata: nessuna scrittura", async () => {
+    const { bot, st } = botConCopia(undefined);
+    await invia(bot, messaggio(3, "/ombra G12"));
+    await svuotaAlarm(bot, st);
+    expect(scritture()).toEqual([]);
+  });
+
+  it("senza numero di giornata: spiega l'uso e non fa niente", async () => {
+    const { bot, st } = botConCopia("copia-finta");
+    await invia(bot, messaggio(4, "/ombra"));
+    await svuotaAlarm(bot, st);
+    expect(scritture()).toEqual([]);
+    expect(testi().some((t) => /Usa \/ombra G<numero/.test(t))).toBe(true);
+  });
+});

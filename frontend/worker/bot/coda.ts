@@ -2,17 +2,19 @@
 // Una voce e' {quando, passo, argomenti}; l'alarm del DO punta sempre alla voce piu' vicina, un passo per alarm.
 
 export type NomePasso =
-  | "token" | "leggi-piccola" | "rispondi" | "leggi" | "calcola" | "confronta" | "giornata"
+  | "token" | "token-scrittura" | "scrivi-ombra" | "verifica-ombra" | "leggi-piccola" | "rispondi" | "leggi" | "calcola" | "confronta" | "giornata"
   | "programma" | "promemoria-giocate" | "promemoria-consegne" | "promemoria-invio"
   | "anomalie-partite" | "anomalie-giocate" | "anomalie-invio"
   | "riepilogo-leggi" | "riepilogo-invio" | "backup-leggi" | "backup-invio"
   | "partite" | "schedine";
-export type Catena = "status" | "confronto" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine";
+export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine";
 
 /** I passi di ogni tipo di lavoro, in ordine: la voce porta `catena` negli argomenti (se manca, "status"). Un solo I/O per passo (10 ms di CPU). */
 const CATENE: Record<Catena, readonly NomePasso[]> = {
   status: ["token", "leggi-piccola", "rispondi"],
   confronto: ["token", "leggi", "calcola", "confronta"],
+  // Scrittura in ombra su una COPIA del foglio (scrittura.ts): il token di scrittura ha un passo a se' (la firma Google pesa ~8 ms).
+  ombra: ["token", "token-scrittura", "leggi", "scrivi-ombra", "verifica-ombra"],
   // Giro automatico: un solo passo che legge la giornata corrente e poi avvia le catene "confronto" per N e N-1.
   giornata: ["giornata"],
   // 10:02: cerca la prima partita di oggi e programma la voce `promemoria` all'orario giusto (resta in storage fino a li').

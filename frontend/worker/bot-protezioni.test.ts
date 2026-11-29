@@ -1,6 +1,6 @@
 /// <reference types="node" />
 // Prove di protezione del bot su Cloudflare (docs/BOT-CLOUDFLARE-TAPPA3.md, sezione 6): il Worker nuovo non deve
-// mai poter toccare il sito, scrivere su Sheets o KV, ne' impostare il webhook di Telegram.
+// mai poter toccare il sito, scrivere su Sheets (se non in ombra, su una copia: scrittura.ts) o KV, ne' impostare il webhook di Telegram.
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -38,10 +38,21 @@ describe("configurazione wrangler.bot.jsonc", () => {
 describe("codice del bot", () => {
   const sorgenti = filesTs(CARTELLA_BOT).map((f) => [f, readFileSync(f, "utf8")] as const);
   it("ci sono dei sorgenti da controllare", () => expect(sorgenti.length).toBeGreaterThan(0));
-  it("nessuna scrittura su Sheets", () => {
+  it("nessuna scrittura su Sheets fuori da scrittura.ts", () => {
     const vietate = [/values:append/, /values:batchUpdate/, /:batchUpdate/, /values:clear/, /sheets\.googleapis\.com[^\n]*\b(PUT|POST)\b/,
       /\b(PUT|POST)\b[^\n]*sheets\.googleapis\.com/];
-    for (const [f, t] of sorgenti) for (const re of vietate) expect(t, `${f} ${re}`).not.toMatch(re);
+    for (const [f, t] of sorgenti) if (!f.endsWith("scrittura.ts")) for (const re of vietate) expect(t, `${f} ${re}`).not.toMatch(re);
+  });
+  it("scrittura.ts: ogni funzione che scrive prende solo un IdCopia, e il DO lo ottiene solo da idCopiaSicuro", () => {
+    const scrittura = readFileSync(join(CARTELLA_BOT, "scrittura.ts"), "utf8");
+    expect(scrittura).toMatch(/async function invia\([^)]*id: IdCopia/);
+    expect(scrittura).toMatch(/export async function scriviEsitoSuCopia\(id: IdCopia/);
+    const lista = sorgenti.filter(([f]) => !f.endsWith("scrittura.ts")).filter(([, t]) => /scriviEsitoSuCopia\(/.test(t));
+    expect(lista.length).toBeGreaterThan(0);
+    for (const [f, t] of lista) expect(t, f).toMatch(/idCopiaSicuro\(this\.env\)/);
+  });
+  it("lo scope di scrittura lo usa solo il passo della scrittura in ombra", () => {
+    for (const [f, t] of sorgenti) if (!/(do|google)\.ts$/.test(f)) expect(t, f).not.toMatch(/SCOPE_SCRITTURA/);
   });
   it("nessun uso di KV", () => {
     for (const [f, t] of sorgenti) expect(t, f).not.toMatch(/SNAPSHOT|KVNamespace/);
