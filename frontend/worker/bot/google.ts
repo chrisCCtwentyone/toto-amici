@@ -85,7 +85,23 @@ export async function leggiGiocateAG(idFoglio: string, token: string, fetchFn: F
   return j.values as Cella[][];
 }
 
-const PERCORSO_BATCH_BACKUP = `/values:batchGet?${["Giocate!A:I", "Classifica", "Cassa!A:D"].map((r) => `ranges=${encodeURIComponent(r)}`).join("&")}`;
+/** Giocate!A:H (fino alla vincita in H) per l'importazione delle schedine del sito. Solo GET; solleva se la risposta e' strana. */
+export async function leggiGiocateAH(idFoglio: string, token: string, fetchFn: Fetch): Promise<Cella[][]> {
+  const j = (await getConToken(idFoglio, token, "Lettura Giocate", `/values/${encodeURIComponent("Giocate!A:H")}`, fetchFn)) as { values?: unknown };
+  if (j.values === undefined) return [];
+  if (!Array.isArray(j.values) || !j.values.every(Array.isArray)) throw new Error("Lettura Giocate: values non e' una matrice");
+  return j.values as Cella[][];
+}
+
+/** Stato!A:B che SOLLEVA se non risponde: serve a chi lo riscrive, perche' con [] inventato si cancellerebbero le altre chiavi (R20). */
+export async function leggiStatoAbSollevando(idFoglio: string, token: string, fetchFn: Fetch): Promise<Cella[][]> {
+  const j = (await getConToken(idFoglio, token, "Lettura Stato", `/values/${encodeURIComponent("Stato!A:B")}`, fetchFn)) as { values?: unknown };
+  if (j.values === undefined) return [];
+  if (!Array.isArray(j.values) || !j.values.every(Array.isArray)) throw new Error("Lettura Stato: values non e' una matrice");
+  return j.values as Cella[][];
+}
+
+const PERCORSO_BATCH_BACKUP =`/values:batchGet?${["Giocate!A:I", "Classifica", "Cassa!A:D"].map((r) => `ranges=${encodeURIComponent(r)}`).join("&")}`;
 
 /** I tre fogli del backup (stessi range di task_backup_periodico), col token del DO. Solo GET; un foglio senza `values` e' []. */
 export async function leggiFogliBackupConToken(idFoglio: string, token: string, fetchFn: Fetch): Promise<{ giocate: Cella[][]; classifica: Cella[][]; cassa: Cella[][] }> {

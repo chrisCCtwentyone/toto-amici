@@ -53,7 +53,7 @@ describe("lavoriDovuti", () => {
   });
 
   it("chiave e campi", () => {
-    expect(lavoriDovuti(Date.UTC(2026, 11, 17, 9, 12)).filter((l) => l.lavoro !== "pubblica")).toEqual([
+    expect(lavoriDovuti(Date.UTC(2026, 11, 17, 9, 12)).filter((l) => l.lavoro !== "pubblica" && l.lavoro !== "importa")).toEqual([
       { lavoro: "promemoria", data: "2026-12-17", slot: "10:02", chiave: "fatto:promemoria:2026-12-17:10:02" },
     ]);
   });

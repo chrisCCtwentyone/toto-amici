@@ -189,7 +189,7 @@ describe("lavori dovuti nel DO", () => {
     st.m.set("fatto:confronto:2026-11-15:08:03", 1); // 7 giorni prima: resta
     st.m.set("fatto:confronto:2026-11-21:23:03", 1);
     await bot.cron(SLOT_0803, lavoriDovuti(SLOT_0803));
-    expect([...st.m.keys()].filter((k) => k.startsWith("fatto:") && !k.startsWith("fatto:pubblica")).sort()).toEqual(
+    expect([...st.m.keys()].filter((k) => k.startsWith("fatto:") && !k.startsWith("fatto:pubblica") && !k.startsWith("fatto:importa")).sort()).toEqual(
       ["fatto:confronto:2026-11-15:08:03", "fatto:confronto:2026-11-21:23:03", CHIAVE_0803]);
   });
 });

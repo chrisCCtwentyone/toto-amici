@@ -27,6 +27,8 @@ export interface Contesto {
   storage: DurableObjectStorage;
   adesso: number;
   token(): Promise<TokenGoogle>;
+  /** Token con scope di scrittura: serve solo alle catene che scrivono sulla COPIA (ombra, importa). */
+  tokenScrittura(): Promise<TokenGoogle>;
   accoda(passo: NomePasso, argomenti: Record<string, unknown>, quando?: number): Promise<unknown>;
 }
 type Argomenti = Record<string, unknown>;
@@ -230,7 +232,7 @@ export function testoErrore(catena: string, messaggio: string, extra: { giornata
     status: "controllo dello status", programma: "controllo del promemoria", promemoria: "promemoria delle schedine",
     anomalie: "controllo delle anomalie", riepilogo: "riepilogo", schedine: "comando /schedine",
     partite: "passo della conversazione (conversazione annullata, scrivi /start)",
-    pubblica: "pubblicazione dello snapshot",
+    pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito",
   };
   const vecchie = catena === "status" || catena === "confronto" || catena === "giornata";
   return `${extra.automatico || !vecchie ? PREFISSO_PROVA : ""}❌ Errore durante il ${cosa[catena] ?? catena}: ${m}`;

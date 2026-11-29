@@ -3,7 +3,7 @@
 // Gli orari sono ora di Roma, scelti dall'utente il 22/11/2026. Nessuno slot cade fra 02:00 e 02:59
 // (l'ora che salta o si ripete al cambio dell'ora legale) ne' fra 02:00 e 07:30 (silenzio notturno).
 
-export type Lavoro = "confronto" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "pubblica";
+export type Lavoro = "confronto" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "pubblica" | "importa";
 
 export interface OraDiRoma {
   data: string; // YYYY-MM-DD
@@ -31,9 +31,13 @@ const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${St
 // Pubblicazione dello snapshot: ogni 15 minuti ai minuti :07 :22 :37 :52 (come MINUTI_PUBBLICAZIONE del Python), mai di notte
 // (02:00-07:30) e mai uno slot la cui finestra tocca le 02:00 (l'ora che si ripete al cambio dell'ora legale: manca 01:52) o scavalca
 // la mezzanotte (manca 23:52): il giro dopo e' alle 00:07 / alle 07:37.
-const SLOT_PUBBLICA = Array.from({ length: 96 }, (_, i) => i * 15 + 7)
-  .filter((m) => (m + FINESTRA_RECUPERO_MIN <= 2 * 60) || (m >= 7 * 60 + 30 && m + FINESTRA_RECUPERO_MIN <= 24 * 60))
-  .map(hhmm);
+const ogniMinuti = (passo: number, da: number): string[] =>
+  Array.from({ length: Math.floor(1440 / passo) }, (_, i) => i * passo + da)
+    .filter((m) => (m + FINESTRA_RECUPERO_MIN <= 2 * 60) || (m >= 7 * 60 + 30 && m + FINESTRA_RECUPERO_MIN <= 24 * 60))
+    .map(hhmm);
+const SLOT_PUBBLICA = ogniMinuti(15, 7);
+// Importazione delle schedine del sito: ogni 10 minuti ai minuti :03 :13 ... (come INTERVALLO_IMPORTAZIONE_SCHEDINE_SITO), stessa pausa notturna.
+const SLOT_IMPORTA = ogniMinuti(10, 3);
 const ELENCO: Array<[Lavoro, string[], number[]?]> = [
   ["confronto", ["01:03", "08:03", "17:33", "20:33", "23:03"]],
   ["promemoria", ["10:02"]],
@@ -41,6 +45,7 @@ const ELENCO: Array<[Lavoro, string[], number[]?]> = [
   ["riepilogo", ["09:17"]],
   ["backup", ["09:05"], [LUNEDI]],
   ["pubblica", SLOT_PUBBLICA],
+  ["importa", SLOT_IMPORTA],
 ];
 
 export const SLOT: Voce[] = ELENCO.flatMap(([lavoro, orari, giorni]) => orari.map((slot) => ({ lavoro, slot, giorni })));

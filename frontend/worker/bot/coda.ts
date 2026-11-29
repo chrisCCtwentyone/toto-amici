@@ -6,8 +6,9 @@ export type NomePasso =
   | "programma" | "promemoria-giocate" | "promemoria-consegne" | "promemoria-invio"
   | "anomalie-partite" | "anomalie-giocate" | "anomalie-invio"
   | "riepilogo-leggi" | "riepilogo-invio" | "backup-leggi" | "backup-invio"
-  | "partite" | "schedine" | "pubblica-partite" | "pubblica-leggi" | "pubblica-costruisci" | "pubblica-scrivi";
-export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica";
+  | "partite" | "schedine" | "pubblica-partite" | "pubblica-leggi" | "pubblica-costruisci" | "pubblica-scrivi"
+  | "importa-scelta" | "importa-stato" | "importa-sito" | "importa-scrivi" | "importa-confronta" | "importa-chiudi" | "importa-invio";
+export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa";
 
 /** I passi di ogni tipo di lavoro, in ordine: la voce porta `catena` negli argomenti (se manca, "status"). Un solo I/O per passo (10 ms di CPU). */
 const CATENE: Record<Catena, readonly NomePasso[]> = {
@@ -28,6 +29,10 @@ const CATENE: Record<Catena, readonly NomePasso[]> = {
   schedine: ["schedine"],
   // Snapshot sul KV di PROVA (passi-pubblica.ts): costruire e scrivere lo snapshot sono due passi, per i 10 ms di CPU.
   pubblica: ["token", "pubblica-partite", "pubblica-leggi", "pubblica-costruisci", "pubblica-scrivi"],
+  // Importazione delle schedine del sito sulla COPIA (passi-importazione.ts). Lettura e scrittura della schedina stanno nello STESSO passo
+  // (importa-scrivi): il DO esegue un passo alla volta, quindi il ricontrollo «gia' nel foglio?» e l'append sono il lock di salvataggio (R19).
+  // Tutto sulla COPIA (Giocate e Stato): un solo token, quello di scrittura, che legge anche.
+  importa: ["token-scrittura", "importa-scelta", "importa-stato", "importa-sito", "importa-scrivi", "importa-confronta", "importa-chiudi", "importa-invio"],
 };
 
 export const catenaDi = (argomenti: Record<string, unknown>): Catena =>

@@ -15,6 +15,7 @@ import {
 import { creaSessioneAdmin, FrenoCodici, gestisciRichiestaAdmin, linkAdmin, nomeAttore, type RispostaAdmin } from "./admin";
 import { kvDiProvaSicuro } from "./kv";
 import { nuovaPassword } from "./password";
+import { PASSI_IMPORTA } from "./passi-importazione";
 import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
 import { testoEsitoPubblica } from "./pubblicazione";
 import { idCopiaSicuro, scriviEsitoSuCopia } from "./scrittura";
@@ -34,7 +35,7 @@ const TESTO_PROMEMORIA_SALTATO = `${PREFISSO_PROVA}Promemoria schedine saltato: 
 
 export const TESTO_NON_DISPONIBILE = "Non ancora disponibile sul bot di prova";
 /** Comandi del bot vero non ancora portati: si risponde, non si ignora. */
-const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/importa", "/archiviastagione"]);
+const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/archiviastagione"]);
 
 interface Update {
   update_id?: unknown;
@@ -133,6 +134,8 @@ export class BotDO extends DurableObject<Env> {
       case "anomalie": await this.avviaCatena("anomalie-partite", { ...base, catena: "anomalie" }); break;
       case "riepilogo": await this.avviaCatena("token", { ...base, catena: "riepilogo" }); break;
       case "backup": await this.avviaCatena("token", { ...base, catena: "backup" }); break;
+      // Solo sulla COPIA: senza SPREADSHEET_ID_COPIA il giro automatico non parte (e non dice niente: ogni 10 minuti sarebbe rumore).
+      case "importa": if (this.env.SPREADSHEET_ID_COPIA?.trim()) await this.avviaCatena("token-scrittura", { ...base, catena: "importa" }); break;
       // Senza KV di prova configurato non c'e' niente da pubblicare: si salta in silenzio (R37: mai un errore per questo).
       case "pubblica": if (this.env.KV_PROVA) await this.avviaCatena("token", { ...base, catena: "pubblica" }); break;
     }
@@ -221,6 +224,14 @@ export class BotDO extends DurableObject<Env> {
         return;
       }
       await this.avviaCatena("token", { chat, giro, catena: "ombra", giornata: n });
+    } else if (comando === "/importa") {
+      const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
+      const n = Number(g);
+      if (!(g && n >= 1 && n <= 38)) {
+        await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}Uso: /importa G11 (scrive sulla copia del foglio le schedine del sito di una giornata gia' chiusa)`, fetchDelMomento);
+      } else if (!this.env.SPREADSHEET_ID_COPIA?.trim()) {
+        await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}Copia del foglio non configurata: niente da importare.`, fetchDelMomento);
+      } else await this.avviaCatena("token-scrittura", { chat, giro, catena: "importa", giornata: n, forza: true });
     } else if (NON_PORTATI.has(comando)) await inviaMessaggio(token, chat, `${TESTO_NON_DISPONIBILE}: usa il bot vero.`, fetchDelMomento);
     // Comandi sconosciuti: ignorati, come fa il bot vero.
   }
@@ -297,7 +308,7 @@ export class BotDO extends DurableObject<Env> {
 
   private contesto(): Contesto {
     const adesso = Date.now();
-    return { env: this.env, storage: this.ctx.storage, adesso, token: () => this.tokenValido(adesso), accoda: (p, a, q) => this.avviaCatena(p, a, q) };
+    return { env: this.env, storage: this.ctx.storage, adesso, token: () => this.tokenValido(adesso), tokenScrittura: () => this.tokenScrittura(adesso), accoda: (p, a, q) => this.avviaCatena(p, a, q) };
   }
 
   // --- Coda e alarm ---
@@ -345,6 +356,8 @@ export class BotDO extends DurableObject<Env> {
     console.error(`BotDO: passo ${voce.passo} fallito: ${messaggio}`);
     await this.pulisci(voce);
     const { giornata, automatico } = voce.argomenti as { giornata?: number; automatico?: boolean };
+    // Importazione automatica: un blip non merita un messaggio ogni 10 minuti; il freno a 3 tentativi avvisa quando serve (R37).
+    if (catenaDi(voce.argomenti) === "importa" && automatico) return;
     if (catenaDi(voce.argomenti) === "pubblica" && voce.argomenti.manuale !== true) {
       // Giro automatico: un blip isolato non merita un messaggio, il quarto di fila si'.
       const f = await contaFallimento(this.contesto(), messaggio);
@@ -525,6 +538,9 @@ export class BotDO extends DurableObject<Env> {
         await inviaMessaggio(token, chat, testo, fetchDelMomento);
         return;
       }
+      case "importa-scelta": case "importa-stato": case "importa-sito": case "importa-scrivi":
+      case "importa-confronta": case "importa-chiudi": case "importa-invio":
+        await PASSI_IMPORTA[voce.passo](this.contesto(), voce.argomenti); return;
       case "pubblica-partite": await pubblicaPartite(this.contesto(), voce.argomenti); return;
       case "pubblica-leggi": await pubblicaLeggi(this.contesto(), voce.argomenti); return;
       case "pubblica-costruisci": await pubblicaCostruisci(this.contesto(), voce.argomenti); return;

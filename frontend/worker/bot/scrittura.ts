@@ -32,7 +32,17 @@ async function invia(cosa: string, id: IdCopia, percorso: string, metodo: "POST"
   }, fetchFn);
 }
 
-export type EsitoDaScrivere = Pick<EsitoCalcolo, "celle" | "stili" | "classifica" | "cassaNuove">;
+/** Importazione schedine del sito: UN solo append su Giocate (come scrivi_su_sheets_con_regole), USER_ENTERED. */
+export async function appendGiocateSuCopia(id: IdCopia, righe: Cella[][], token: string, fetchFn: Fetch): Promise<void> {
+  await invia("Scrittura schedine", id, `/values/${encodeURIComponent("Giocate!A:I")}:append?valueInputOption=USER_ENTERED`, "POST", { values: righe }, token, fetchFn);
+}
+
+/** Foglio Stato riscritto in A1, RAW come scrivi_stato. */
+export async function scriviStatoSuCopia(id: IdCopia, valori: Cella[][], token: string, fetchFn: Fetch): Promise<void> {
+  await invia("Scrittura Stato", id, `/values/${encodeURIComponent("Stato!A1")}?valueInputOption=RAW`, "PUT", { values: valori }, token, fetchFn);
+}
+
+export type EsitoDaScrivere =Pick<EsitoCalcolo, "celle" | "stili" | "classifica" | "cassaNuove">;
 
 /** Le scritture di esegui_calcolo_risultati, nello stesso ordine: Giocate (valori poi colori), Classifica, Cassa. */
 export async function scriviEsitoSuCopia(id: IdCopia, esito: EsitoDaScrivere, token: string, fetchFn: Fetch): Promise<void> {
