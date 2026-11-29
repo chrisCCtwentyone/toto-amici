@@ -1,7 +1,7 @@
 {
   // Bot Telegram su Cloudflare, tappa 3 (docs/BOT-CLOUDFLARE-TAPPA3.md). Worker SEPARATO dal sito `toto-amici`.
   // Si pubblica solo con --config wrangler.bot.jsonc (mai con scripts/pubblica.sh).
-  // Niente KV e niente assets: lo stato sta tutto nel Durable Object. I segreti (TELEGRAM_TOKEN_PROVA,
+  // Niente assets: lo stato sta nel Durable Object. L'UNICO KV e' quello di PROVA (KV_PROVA, vuoto, mai quello del sito: lo vieta un test). I segreti (TELEGRAM_TOKEN_PROVA,
   // TELEGRAM_SECRET, GOOGLE_SERVICE_ACCOUNT in sola lettura, SPREADSHEET_ID, FOOTBALL_DATA_KEY) si impostano
   // a parte con il comando dei segreti di wrangler, mai in questo file.
   "name": "toto-amici-bot-cf",
@@ -16,5 +16,6 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotDO"] }],
   // Solo per leggere /api/consegne del sito (sola lettura).
   "services": [{ "binding": "SITO", "service": "toto-amici" }],
+  "kv_namespaces": [{ "binding": "KV_PROVA", "id": "36afa37c074b4d5782f56b3695107b5a" }],
   "observability": { "enabled": true }
 }
