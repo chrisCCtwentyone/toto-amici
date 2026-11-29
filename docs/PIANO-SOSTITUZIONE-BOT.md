@@ -1,0 +1,107 @@
+# Piano a tappe: dal bot su Render al bot su Cloudflare
+
+Scritto il 29/11/2026. Obiettivo: spegnere Render e far fare tutto al bot su Cloudflare (Worker `toto-amici-bot-cf`), solo piani gratuiti.
+
+**Come si legge.** Ogni tappa ha: chi fa cosa (**TU** = azioni tue, **IO** = Claude), come si capisce che è andata bene, come si torna indietro. Non si passa alla tappa dopo se la prova della tappa prima non è verde.
+
+**Regola d'oro.** Il bot su Render NON si tocca finché la tappa 6 non dice di farlo. Fino ad allora i giocatori non vedono nessuna differenza.
+
+**Scadenza.** La pausa notturna di Render è sospesa fino al **31/12/2026** (`PAUSA_SOSPESA_FINO_AL` in `frontend/worker/sveglia.ts`). Il passaggio (tappa 6) va fatto **entro il 20/12**, per avere ancora 10 giorni di margine se qualcosa va storto.
+
+---
+
+## Tappa 1 — Pubblicare la correzione del promemoria (oggi, 5 minuti)
+
+Il bot di prova avvisa «si chiudono fra 25 minuti» anche a giornata già iniziata. La correzione è pronta (commit `7137628`, branch `bot-cf-tappa3`) ma non è pubblicata.
+
+- **TU**, da Terminale:
+  ```bash
+  cd "/Users/silviochristianbenanti/Desktop/Progetti Claude/Toto_Amici_tappa3/frontend"
+  npx wrangler deploy --config wrangler.bot.jsonc
+  ```
+  Mai `scripts/pubblica.sh` qui: pubblicherebbe il sito.
+- **Va bene se**: wrangler scrive «Deployed toto-amici-bot-cf» e il bot di prova risponde a `/status`.
+- **Indietro**: non serve, è solo un bot di prova.
+
+## Tappa 2 — Osservare (2 giornate complete, nessun lavoro per te)
+
+- **IO**: a ogni giornata guardo i messaggi «[PROVA]» che incolli, o i log, e confronto con Render.
+- **TU**: incolla qui i messaggi del bot di prova quando ti chiedo; non serve altro.
+- **Va bene se**, per 2 giornate di fila: report «AUTO UPDATE» con **0 differenze**; sono arrivati almeno una volta i messaggi di **anomalie**, **riepilogo WhatsApp** e il **backup del lunedì (09:05)**, che finora nessuno ha visto; il promemoria arriva 30 minuti prima della prima partita di tutta la giornata, mai a giornata iniziata.
+- **Se c'è una differenza**: si ferma tutto, trovo la causa, si riparte dal conteggio di 2 giornate.
+
+## Tappa 3 — Scrittura in ombra su una COPIA del foglio (si può preparare mentre si osserva)
+
+**Stato 29/11**: codice pronto e provato nei test (branch `bot-cf-tappa3`, commit `ad9dc7c`), non ancora pubblicato. Per attivarlo, da `frontend/`: prima `npx wrangler secret put SPREADSHEET_ID_COPIA --config wrangler.bot.jsonc` (incolli l'ID della copia), poi la solita pubblicazione del bot (`npx wrangler deploy --config wrangler.bot.jsonc`), poi `/ombra G<n>` al bot di prova.
+
+Il bot nuovo oggi ha il permesso di sola lettura. Gli diamo la scrittura, ma solo su una copia, così il foglio vero non rischia nulla.
+
+- **TU**:
+  1. Su Google Sheets: File → Crea una copia del foglio del torneo. Chiamala «Toto-Amici COPIA PROVA».
+  2. Condividila come **Editor** con l'email del service account nuovo (quello in sola lettura del bot di prova; l'email è dentro il suo file JSON, campo `client_email`).
+  3. Mi dai l'ID della copia (la parte lunga nel link).
+  4. Quando ti dico che il codice è pronto: `npx wrangler secret put SPREADSHEET_ID_COPIA --config wrangler.bot.jsonc` e incolli l'ID.
+- **IO**: scrivo la scrittura (Giocate, Classifica, Cassa, Stato) in TypeScript, con gli stessi controlli di Python (mai «vincere per default», righe corte completate, lock). Per sicurezza la scrittura è **bloccata a livello di codice** sull'ID della copia: se per errore le si desse l'ID del foglio vero, rifiuta di scrivere. Aggiungo il test che lo verifica.
+- **Va bene se**, per 2 giornate: dopo ogni calcolo il bot nuovo scrive sulla copia, e un confronto **cella per cella** tra copia e foglio vero (scritto da Render) dà **0 differenze** (uso la stessa logica di `scripts/dry_run_non_regressione.py`).
+- **Indietro**: si toglie il permesso di scrittura al service account. Il foglio vero non è mai stato toccato.
+
+## Tappa 4 — Collegare bot nuovo e sito (KV, `/password`, `/admin`, importazione)
+
+Oggi lo snapshot, la «giornata aperta», le password dei giocatori e la pagina admin del sito dipendono dal bot su Render.
+
+- **IO**, uno alla volta, ciascuno provato prima con un bot di prova e un KV di prova, non quello vero:
+  1. pubblicazione dello snapshot e `/pubblica`;
+  2. «giornata aperta» e `/password NOME` (in KV solo l'impronta della password, come oggi);
+  3. `/admin` e il ponte della pagina admin del sito, che oggi punta a Render: dopo la prova punterà al bot nuovo (il Worker resta solo un ponte, decide il bot: regola R8);
+  4. `/importa G<n>` e importazione automatica delle schedine dal sito ogni 10 minuti (via lock di salvataggio);
+  5. `/correggi` e risultati manuali (foglio `Stato`);
+  6. supporto di **tutti gli admin**, non solo l'owner (`e_admin`/`e_owner`), e `traccia_azione`.
+- **TU**: pubblicare il Worker (`npx wrangler deploy --config wrangler.bot.jsonc`) quando ti dico che un blocco è pronto; poi una prova a mano che ti descrivo (es. «manda `/password PROVA`»).
+- **Va bene se**: ogni blocco funziona sulla copia del foglio e su un KV di prova, e le regole R8, R19, R37, R38 di `CLAUDE.md` hanno un test che le protegge.
+- **Indietro**: finché il passaggio non c'è, Render resta il bot vero: si ignora il nuovo.
+
+## Tappa 5 — Lettura delle schedine dalle foto con Gemini
+
+- **IO**: porto la lettura foto nel bot nuovo riusando `frontend/worker/foto.ts`. Pillow non esiste su Cloudflare: uso la versione piccola della foto che Telegram già manda. Rispetto catena `MODELLI_GEMINI`, schema, controllo «risultato vuoto = fallimento», conferma prima di salvare.
+- **TU**: `npx wrangler secret put GEMINI_API_KEY --config wrangler.bot.jsonc` (la stessa chiave di Render). Poi mandi 3-4 foto di schedine vecchie al bot di prova.
+- **Va bene se**: le foto vecchie danno le stesse righe che oggi sono nel foglio, e una foto illeggibile dà un avviso, non una schedina vuota.
+- **Nota**: `/setkey` (cambiare la chiave da Telegram) non si può fare dentro un Worker. Resta il comando `secret put` da Terminale. Se la chiave si esaurisce non cambia nulla per il resto.
+- **Indietro**: come tappa 4.
+
+## Tappa 6 — Il passaggio vero (una sera senza partite, metà settimana)
+
+Prima: tappe 2-5 tutte verdi e **nessuna partita** nelle 12 ore successive. In ordine, senza saltare passi:
+
+1. **TU**: `bash scripts/backup_locale.sh` (copia del foglio e dei segreti).
+2. **IO**: ti preparo uno script unico, come `collega-webhook-prova.sh`, con i controlli e che non scrive a schermo i segreti.
+3. **TU**: su Render, **Suspend** del servizio `toto-amici-bot` (non Delete). Così il bot vecchio non risponde più.
+4. **TU**: `npx wrangler secret put` per `TELEGRAM_TOKEN` (il token vero del bot dei giocatori) e per `SPREADSHEET_ID` (il foglio vero). **Il permesso di scrittura va al service account solo adesso.**
+5. **TU**: lanci lo script del punto 2: collega il webhook del bot vero al Worker.
+6. **TU**: prove nell'ordine che ti do: `/start`, `/status`, una schedina di prova con foto, un «Aggiorna punteggi». Poi controlli sul foglio che sia una riga sola.
+7. **TU**: pubblicare il sito con `bash scripts/pubblica.sh` (il ponte admin ora punta al bot nuovo) e provare `/admin`.
+8. **IO**: tolgo il prefisso «[PROVA]» dai messaggi e il blocco «solo all'owner».
+- **Va bene se**: i punti 6 e 7 vanno e un giocatore di fiducia manda una schedina vera senza problemi.
+- **Indietro** (si fa in 5 minuti): `deleteWebhook` del bot vero, **Resume** del servizio su Render, `bash scripts/pubblica.sh` col ponte che torna a Render. Per questo Render non si cancella.
+
+## Tappa 7 — Pulizia (dopo 7 giorni di funzionamento senza guai)
+
+- **IO**: tolgo `sveglia.ts` e il Cron di sveglia, l'auto-ping, `PAUSA_SOSPESA_FINO_AL`; aggiorno `CLAUDE.md` (regole R25 e R29 non servono più), `PROJECT_LOG.md`, i test.
+- **TU**: cancella il servizio su Render, revoca le sue variabili d'ambiente, e la chiave Gemini vecchia solo se vuoi cambiarla.
+- **Indietro**: da qui in poi si torna solo da un backup; per questo la settimana di attesa.
+
+---
+
+## Cose che restano come sono
+
+- Il bot nuovo manda ancora i messaggi solo a chi ha fatto `/start`, e ignora in silenzio chi non è admin.
+- I limiti gratuiti restano: 10 ms di CPU per richiesta (il lavoro è già diviso a passi), 100.000 richieste al giorno, 1.000 scritture KV al giorno. La firma Google della scrittura (circa 8 ms a freddo) sta in un passo a sé.
+- Nessun piano a pagamento: se un limite non bastasse, ti avviso e decidi tu, non lo attivo io.
+
+## Riassunto: cosa devi fare tu, in ordine
+
+1. Ora: un comando (tappa 1).
+2. Poi: incollarmi i messaggi del bot di prova per 2 giornate (tappa 2).
+3. Una copia del foglio, condivisa, e il suo ID (tappa 3).
+4. Qualche `wrangler deploy` e `wrangler secret put` quando ti dico (tappe 3-5).
+5. Una sera di passaggio con me (tappa 6).
+6. Dopo una settimana: cancellare Render (tappa 7).
