@@ -680,7 +680,7 @@ class TestPuntiDiAggancio:
 
     def test_il_salvataggio_programma_solo_se_ha_scritto(self):
         sorgente = inspect.getsource(bt.esegui_salvataggio_ia)
-        assert re.search(r"if successo:\s+programma_pubblicazione\(context\)", sorgente)
+        assert re.search(r"if successo:\s+(await ricalcola_dopo_salvataggio\(giorn\)\s+)?programma_pubblicazione\(context\)", sorgente)
 
     def test_il_job_periodico_e_registrato_ogni_15_minuti(self):
         sorgente = inspect.getsource(bt.main)

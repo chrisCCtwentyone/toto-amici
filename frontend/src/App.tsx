@@ -7,6 +7,7 @@ import Schede from "./shell/Schede";
 import StatiPagina from "./shell/StatiPagina";
 import TickerShell from "./shell/TickerShell";
 import PiePagina from "./shell/PiePagina";
+import PopupNovita from "./shell/PopupNovita";
 import { Scheletro } from "./componenti";
 
 // Pagina admin (#admin): fuori dalle schede, caricata solo da chi apre il link di /admin.
@@ -32,6 +33,7 @@ function Contenuto() {
       </main>
       <PiePagina />
       <TickerShell />
+      {fase === "pronto" && !admin && <PopupNovita />}
     </div>
   );
 }

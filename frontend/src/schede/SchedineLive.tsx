@@ -8,6 +8,7 @@ import { giocatoreEffettivo, giocatoriConSchedina, giornataEffettiva, giornateDi
 import CartaPronostico from "./live-confronto/CartaPronostico";
 import Riepilogo from "./live-confronto/Riepilogo";
 import { puntiSchedina, staGiocando } from "./live-confronto/dati";
+import { leggiIo, salvaIo } from "./mio-andamento/logica";
 
 /** Aspetta che la giornata smetta di cambiare: scorrendo con le frecce non parte una chiamata a Football-Data per ogni giornata. */
 function useStabile<T>(valore: T, ms: number): T {
@@ -26,7 +27,16 @@ export default function SchedineLive() {
   const [giornataScelta, setGiornataScelta] = useState<number | null>(null);
   const [giocatoreScelto, setGiocatoreScelto] = useState<SceltaGiocatore | null>(null);
   const giornata = giornataEffettiva(s, giornataScelta);
-  const giocatore = giocatoreEffettivo(s, giornata, giocatoreScelto);
+  // «io» fissato: vale finche' non scegli a mano un altro (e solo se esiste ancora tra i giocatori)
+  const [ioSalvato, setIoSalvato] = useState<string | null>(leggiIo);
+  const io = ioSalvato !== null && s.giocatori.includes(ioSalvato) ? ioSalvato : null;
+  const giocatore = giocatoreEffettivo(s, giornata, giocatoreScelto ?? (io ? { giocatore: io, giornata } : null));
+  const fissato = giocatore !== null && giocatore === io;
+  const cambiaIo = () => {
+    const nuovo = fissato ? null : giocatore;
+    salvaIo(nuovo);
+    setIoSalvato(nuovo);
+  };
   const conSchedina = giocatoriConSchedina(s, giornata);
   const senzaScheda = new Set(s.giocatori.filter((g) => !conSchedina.has(g)));
 
@@ -67,6 +77,18 @@ export default function SchedineLive() {
             senzaScheda={senzaScheda}
             onChange={(g) => setGiocatoreScelto({ giocatore: g, giornata })}
           />
+          {giocatore !== null && (
+            <button
+              type="button"
+              aria-pressed={fissato}
+              onClick={cambiaIo}
+              className={`min-h-11 cursor-pointer justify-self-start rounded-diretta border px-4 font-display text-base font-extrabold uppercase tracking-wide transition-[border-color,background-color] duration-150 ${
+                fissato ? "border-accento-testo bg-accento/10 text-accento-testo" : "border-linea bg-superficie-2 text-ink hover:border-accento-testo"
+              }`}
+            >
+              {fissato ? `Sei ${giocatore} · togli` : `Fissa me: sono ${giocatore}`}
+            </button>
+          )}
         </div>
       </Card>
 

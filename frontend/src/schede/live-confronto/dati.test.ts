@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { descriviLive, haQuotaAlta, puntiMassimiGiornata, puntiRimanenti, puntiSchedina, testoSceltaGruppo } from "./dati";
-import type { PartitaLive } from "../../tipi/snapshot";
+import { descriviLive, haQuotaAlta, ordinaSchedine, puntiMassimiGiornata, puntiRimanenti, puntiSchedina, testoSceltaGruppo } from "./dati";
+import type { PartitaLive, Schedina } from "../../tipi/snapshot";
 
 const live = (stato: string, gc: number | null = 1, go: number | null = 0, minuto?: number): PartitaLive => ({
   id: 1, stato, gol_casa: gc, gol_ospite: go, inizio_il: null, ...(minuto !== undefined ? { minuto } : {}),
@@ -51,4 +51,12 @@ it("esito finale + live 'da giocare' = niente (non contraddire l'esito)", () => 
 it("punteggio null resta null", () => {
   expect(descriviLive(live("IN_PLAY", null, null), "da_giocare").punteggio).toBeNull();
   expect(descriviLive(undefined, "da_giocare").tipo).toBe("nessuno");
+});
+it("ordine delle schedine: alfabetico invariato, classifica con i fuori classifica in fondo", () => {
+  const sc = (giocatore: string) => ({ giornata: 1, giocatore, vincita_potenziale: 0, riepilogo: {}, righe: [] }) as unknown as Schedina;
+  const schedine = ["ANNA", "BRUNO", "CARLO", "DINO"].map(sc);
+  const classifica = [{ nome: "CARLO", posizione: 1 }, { nome: "ANNA", posizione: 2 }, { nome: "BRUNO", posizione: 3 }];
+  expect(ordinaSchedine(schedine, classifica, "alfabetico").map((x) => x.giocatore)).toEqual(["ANNA", "BRUNO", "CARLO", "DINO"]);
+  expect(ordinaSchedine(schedine, classifica, "classifica").map((x) => x.giocatore)).toEqual(["CARLO", "ANNA", "BRUNO", "DINO"]);
+  expect(schedine.map((x) => x.giocatore)).toEqual(["ANNA", "BRUNO", "CARLO", "DINO"]); // l'originale non cambia
 });

@@ -5,7 +5,7 @@ import { useSnapshot } from "../lib/DatiContext";
 import { etichettaGiornata, formattaEuro, formattaIntero, formattaQuota } from "../lib/format";
 import { giornataEffettiva, giornateDisponibili } from "../lib/selettori";
 import CellaGiocata, { sfondoCella } from "./live-confronto/CellaGiocata";
-import { puntiMassimiGiornata, puntiRimanenti, puntiSchedina, testoOrario, testoSceltaGruppo } from "./live-confronto/dati";
+import { ordinaSchedine, puntiMassimiGiornata, puntiRimanenti, puntiSchedina, testoOrario, testoSceltaGruppo, type OrdineGiocatori } from "./live-confronto/dati";
 
 // Celle: bordo in basso e a destra (tabella "separate" perche' la colonna fissa non perda i bordi).
 const CELLA = "border-b border-r border-linea px-3 py-2.5 align-top";
@@ -23,10 +23,11 @@ export default function ConfrontoGiocate() {
   // finche' l'utente non sceglie, segue la giornata corrente dello snapshot
   const [giornataScelta, setGiornata] = useState<number | null>(null);
   const giornata = giornataEffettiva(s, giornataScelta);
+  const [ordine, setOrdine] = useState<OrdineGiocatori>("alfabetico");
 
   // uguaglianza di interi, mai per sottostringa (bug di Sessione 13); gli array sono gia' nell'ordine giusto (§7)
   const partite = s.partite.filter((p) => p.giornata === giornata);
-  const schedine = s.schedine.filter((x) => x.giornata === giornata);
+  const schedine = ordinaSchedine(s.schedine.filter((x) => x.giornata === giornata), s.classifica.giocatori, ordine);
   const soglia = s.regole.soglia_quota_doppia;
 
   return (
@@ -41,6 +42,22 @@ export default function ConfrontoGiocate() {
         </StatoVuoto>
       ) : (
         <>
+          <div role="group" aria-label="Ordine dei giocatori" className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+            <span>Ordina i giocatori:</span>
+            {(["alfabetico", "classifica"] as const).map((o) => (
+              <button
+                key={o}
+                type="button"
+                aria-pressed={ordine === o}
+                onClick={() => setOrdine(o)}
+                className={`min-h-11 cursor-pointer rounded-diretta border px-4 font-display text-base font-extrabold uppercase tracking-wide transition-[border-color,background-color] duration-150 ${
+                  ordine === o ? "border-accento-testo bg-accento/10 text-accento-testo" : "border-linea bg-superficie-2 text-ink hover:border-accento-testo"
+                }`}
+              >
+                {o === "alfabetico" ? "A–Z" : "Classifica"}
+              </button>
+            ))}
+          </div>
           <p className="m-0 text-sm text-ink-2">
             {schedine.length} di {s.giocatori.length} schedine caricate.
             {schedine.length > 1

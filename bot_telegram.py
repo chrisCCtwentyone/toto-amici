@@ -2515,6 +2515,18 @@ async def esegui_conferma(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await pulisci_dati(context)
         return ConversationHandler.END
 
+async def ricalcola_dopo_salvataggio(giornata):
+    """Dopo una schedina nuova nel foglio ricalcola subito la giornata: una schedina
+    aggiunta a partite gia' giocate resterebbe IN CORSO (0 punti sul sito) fino al
+    calcolo automatico successivo. Mai far fallire il salvataggio per questo (R37)."""
+    try:
+        esito = await asyncio.to_thread(esegui_calcolo_risultati, giornata)
+        if isinstance(esito, str) and esito.startswith(("Errore", "Nessuna partita")):
+            logging.warning("Ricalcolo dopo il salvataggio (G%s): %s", giornata, esito)
+    except Exception as e:
+        logging.warning("Ricalcolo dopo il salvataggio (G%s) non riuscito: %s", giornata, e)
+
+
 async def esegui_salvataggio_ia(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query; await query.answer()
     if query.data == "salva_ia_no":
@@ -2532,6 +2544,7 @@ async def esegui_salvataggio_ia(update: Update, context: ContextTypes.DEFAULT_TY
         async with lock_salvataggio_schedina():
             successo = await asyncio.to_thread(scrivi_su_sheets_con_regole, gio, giorn, risultato_json)
         if successo:
+            await ricalcola_dopo_salvataggio(giorn)
             programma_pubblicazione(context)
         msg = f"✅ Schedina salvata definitivamente nel Database!" if successo else "⚠️ Errore durante la scrittura su Sheets."
         await query.edit_message_text(msg)
@@ -4522,6 +4535,7 @@ async def esegui_importazione(context, giornata, partite, forza=False):
             # Lo stato non e' mai piu' importante del lavoro: al peggio si rifa' un giro innocuo.
             logging.warning("Stato importazione non salvato: %s", e)
     if esito["importate"]:
+        await ricalcola_dopo_salvataggio(giornata)
         programma_pubblicazione(context)
     testo = testo_importazione(giornata, esito)
     if forza or testo != _ultima_importazione["testo"]:

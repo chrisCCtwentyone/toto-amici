@@ -2,7 +2,7 @@
  * Solo presentazione per Schedine Live e Confronto Giocate: etichette, testi, stato del live.
  * Nessun calcolo di dominio (i totali, la scelta del gruppo e il riepilogo arrivano dallo snapshot).
  */
-import type { Esito, PartitaLive, Regole, RigaSchedina, SceltaGruppo, Tipologia } from "../../tipi/snapshot";
+import type { Esito, PartitaLive, Regole, RigaClassifica, RigaSchedina, SceltaGruppo, Schedina, Tipologia } from "../../tipi/snapshot";
 import { formattaOra, formattaGiornoEsteso } from "../../lib/format";
 
 export const TIPOLOGIA: Record<Tipologia, string> = {
@@ -109,3 +109,17 @@ export function descriviLive(live: PartitaLive | undefined, esitoSnapshot: Esito
 
 /** Stati in cui la partita e' in svolgimento (per il bollino LIVE). */
 export const staGiocando = (live: PartitaLive | undefined): boolean => live?.stato === "IN_PLAY" || live?.stato === "PAUSED";
+
+export type OrdineGiocatori = "alfabetico" | "classifica";
+
+/**
+ * Le schedine nell'ordine scelto. "alfabetico" lascia l'ordine dello snapshot (§7: gia' alfabetico).
+ * "classifica": dal primo in classifica in giu'; chi non e' in classifica (ritirato, nuovo) va in fondo, senza perdere l'ordine.
+ */
+export function ordinaSchedine(schedine: Schedina[], classifica: readonly Pick<RigaClassifica, "nome" | "posizione">[], ordine: OrdineGiocatori): Schedina[] {
+  if (ordine === "alfabetico") return schedine;
+  const posizione = new Map(classifica.map((r) => [r.nome, r.posizione]));
+  const fondo = Number.MAX_SAFE_INTEGER;
+  // sort e' stabile: a parita' di posizione (o fuori classifica) resta l'ordine alfabetico
+  return [...schedine].sort((a, b) => (posizione.get(a.giocatore) ?? fondo) - (posizione.get(b.giocatore) ?? fondo));
+}

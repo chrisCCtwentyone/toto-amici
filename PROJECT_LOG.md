@@ -108,6 +108,16 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 29/11/2026 — Ricalcolo dopo il salvataggio, ordine per classifica, «Fissa me», popup novità (sito 3.1.0)
+
+- **Causa del «0 punti» su Schedine Live**: il sito legge gli esiti dallo snapshot, che il bot pubblica dopo un ritardo; una schedina aggiunta a partite gia' giocate restava IN CORSO nello snapshot fino al ricalcolo successivo (il foglio e il messaggio del bot erano gia' giusti). **Corretto**: `ricalcola_dopo_salvataggio(giornata)` in `bot_telegram.py` chiama `esegui_calcolo_risultati` dopo il salvataggio dalla foto (`esegui_salvataggio_ia`) e dopo l'importazione dal sito (`esegui_importazione`), prima di `programma_pubblicazione`. Un errore nel ricalcolo e' solo loggato (R37). Test: `tests/test_ricalcolo_dopo_salvataggio.py`.
+- **Confronto Giocate**: pulsanti «A–Z» / «Classifica» (`ordinaSchedine` in `schede/live-confronto/dati.ts`, con test); chi non e' in classifica va in fondo.
+- **Schedine Live**: pulsante «Fissa me» (chiave `schedine-live-io` in localStorage, a parte da quella di «Il mio andamento», che ricorda solo l'ultimo guardato).
+- **Popup novità**: `lib/novita.ts` (versione e voci; la prima di `NOVITA` e' la corrente) + `shell/PopupNovita.tsx` (`<dialog>` nativo, una volta per versione, chiave `novita-viste`). A ogni rilascio con novità visibili: nuova voce in cima a `NOVITA`.
+- **Verifica di conformita' (29/11)**: nessuna criticita' nuova; problemi 28-30 in `docs/CONFORMITA-SICUREZZA.md` (28: nessun lucchetto fra due calcoli della stessa giornata, gia' possibile prima; 30: `*.tsbuildinfo` ora ignorato da git).
+- **Non online finche'**: bot ridistribuito e sito pubblicato (`bash scripts/pubblica.sh`), poi ricontrollare popup, «Fissa me» e il ricalcolo con una schedina salvata a giornata in corso.
+- **Stato del bot su Cloudflare (verifica di sola lettura)**: tappe 1-2 fatte e provate sui dati veri (branch `bot-cf-tappa1`, `bot-cf-tappa2`), tappa 3 scritta ma NON pubblicata (`bot-cf-tappa3`, passo 11 a carico dell'utente), tappa 4 (doppio binario e confronto cella per cella) da fare. Nessun bot Cloudflare attivo.
+
 ### 20/11/2026 — Bot spento per 10 giorni: la sveglia delle 07:30 non lo riaccendeva
 
 - **Fatti**: metriche Render presenti fino al 10/11 ore 02:00 (inizio pausa), poi niente fino al 20/11 16:42, quando e' stato svegliato a mano (`curl`, risposta in 42 s). Nessun evento Render, servizio non sospeso. Il Worker gira (Cron alle 17:00: «bot sveglio: HTTP 200 in 0.2 s», col bot gia' acceso) e il limite di durata dei Cron sul piano gratuito e' 15 minuti, quindi non e' quello. **Causa del mancato risveglio ancora da capire**: i log del Worker degli ultimi 3 giorni sono nel pannello Cloudflare (Workers & Pages → toto-amici → Logs, cercare «sveglia» fra le 07:30 e le 08:00).

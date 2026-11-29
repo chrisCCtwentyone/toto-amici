@@ -2,6 +2,9 @@ import type { GruppoPronostico, Tipologia } from "../../tipi/snapshot";
 
 export const CHIAVE_GIOCATORE = "andamento-personale-giocatore";
 
+/** «Io» fissato a mano in Schedine Live: chiave a parte, perche' qui `CHIAVE_GIOCATORE` ricorda solo l'ultimo guardato. */
+export const CHIAVE_IO = "schedine-live-io";
+
 export const ETICHETTA_TIPOLOGIA: Record<Tipologia, string> = {
   combo: "Combo",
   fisse: "Fisse",
@@ -44,6 +47,24 @@ export function salvaScelta(nome: string): void {
     localStorage.setItem(CHIAVE_GIOCATORE, nome);
   } catch {
     /* la scelta vale solo per questa visita */
+  }
+}
+
+export function leggiIo(): string | null {
+  try {
+    return localStorage.getItem(CHIAVE_IO);
+  } catch {
+    return null;
+  }
+}
+
+/** `null` toglie il fermo. */
+export function salvaIo(nome: string | null): void {
+  try {
+    if (nome === null) localStorage.removeItem(CHIAVE_IO);
+    else localStorage.setItem(CHIAVE_IO, nome);
+  } catch {
+    /* vale solo per questa visita */
   }
 }
 
