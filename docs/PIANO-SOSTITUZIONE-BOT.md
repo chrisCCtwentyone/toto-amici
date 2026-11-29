@@ -32,7 +32,7 @@ Il bot di prova avvisa «si chiudono fra 25 minuti» anche a giornata già inizi
 
 ## Tappa 3 — Scrittura in ombra su una COPIA del foglio (si può preparare mentre si osserva)
 
-**Stato 29/11**: codice pronto e provato nei test (branch `bot-cf-tappa3`, commit `ad9dc7c`), non ancora pubblicato. Per attivarlo, da `frontend/`: prima `npx wrangler secret put SPREADSHEET_ID_COPIA --config wrangler.bot.jsonc` (incolli l'ID della copia), poi la solita pubblicazione del bot (`npx wrangler deploy --config wrangler.bot.jsonc`), poi `/ombra G<n>` al bot di prova.
+**Stato 29/11**: codice pubblicato (branch `bot-cf-tappa3`, commit `ad9dc7c`), segreto `SPREADSHEET_ID_COPIA` impostato. `/ombra G12`, `G11` e `G10`: 160 righe di Giocate e 18 di Classifica scritte sulla copia, riletta con 0 differenze (giornate già chiuse). **Manca**: 2 giornate NUOVE scritte in automatico dal bot, sempre con 0 differenze.
 
 Il bot nuovo oggi ha il permesso di sola lettura. Gli diamo la scrittura, ma solo su una copia, così il foglio vero non rischia nulla.
 
