@@ -1,7 +1,7 @@
 // Prove del passo 8 del bot di prova: promemoria schedine mancanti. Dati sintetici, nessuna rete.
 import { describe, expect, it } from "vitest";
 import {
-  leggiConsegne, oggiRoma, orarioPromemoria, primaPartitaDaGiocare, programmaPromemoria, testiPromemoria, testoSollecitoGruppo,
+  leggiConsegne, oggiRoma, orarioPromemoria, primaPartitaDaGiocare, quandoPromemoriaGiornata, programmaPromemoria, testiPromemoria, testoSollecitoGruppo,
 } from "./bot/promemoria";
 import { GIOCATORI } from "./bot/status";
 
@@ -96,5 +96,16 @@ describe("leggiConsegne", () => {
     expect(await leggiConsegne(sito(() => json({ consegnate: [{ nome: "MARIO" }] })), 12)).toBeNull();
     expect(await leggiConsegne(sito(() => new Response("<html>", { status: 200 })), 12)).toBeNull();
     expect(await leggiConsegne(sito(() => { throw new Error("rete"); }), 12)).toBeNull();
+  });
+});
+
+describe("quandoPromemoriaGiornata", () => {
+  it("e' 30 minuti prima della prima partita di tutta la giornata, anche se era ieri", () => {
+    const partite = [{ utcDate: "2026-11-29T11:30:00Z" }, { utcDate: "2026-11-28T14:00:00Z" }];
+    expect(quandoPromemoriaGiornata(partite)).toBe(Date.parse("2026-11-28T13:30:00Z"));
+  });
+  it("senza orari validi non c'e' promemoria", () => {
+    expect(quandoPromemoriaGiornata([{ utcDate: null }, {}])).toBeNull();
+    expect(quandoPromemoriaGiornata([])).toBeNull();
   });
 });

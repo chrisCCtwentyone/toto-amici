@@ -351,6 +351,22 @@ describe("lavori programmati nel DO (solo owner, solo letture, [PROVA])", () => 
   });
 
   describe("promemoria", () => {
+    // Il promemoria si calcola sulla prima partita di TUTTA la giornata (seconda chiamata a Football-Data, per matchday).
+    beforeEach(() => {
+      rete.partiteGiornata = [{ ...PARTITE[0]!, utcDate: new Date(PRIMA_PARTITA_UTC).toISOString() }];
+    });
+
+    it("giornata gia' iniziata (prima partita ieri): nessun promemoria, come sul Python", async () => {
+      vi.setSystemTime(T_PROMEMORIA);
+      rete.partiteGiornata = [{ ...PARTITE[0]!, utcDate: new Date(PRIMA_PARTITA_UTC - 24 * 3_600_000).toISOString() },
+        { ...PARTITE[1]!, utcDate: new Date(PRIMA_PARTITA_UTC).toISOString() }];
+      const { bot, st } = nuovoBotLavori();
+      await bot.cron(T_PROMEMORIA, lavoriDovuti(T_PROMEMORIA));
+      await bot.alarm();
+      expect(st.m.get("coda") ?? []).toHaveLength(0);
+      expect(telegram()).toHaveLength(0);
+    });
+
     it("giro felice: programma a prima partita meno 30', poi legge, controlla il sito e manda messaggio e sollecito", async () => {
       vi.setSystemTime(T_PROMEMORIA);
       const { bot, st } = nuovoBotLavori();

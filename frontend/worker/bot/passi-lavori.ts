@@ -9,7 +9,7 @@ import type { NomePasso } from "./coda";
 import { transizione, type Esito, type PartitaFD } from "./conversazione";
 import { giornataCorrente, partiteDelGiorno, partiteGiornataConOrario } from "./football";
 import { leggiFogliBackupConToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiGiocateAG, type TokenGoogle } from "./google";
-import { oggiRoma, leggiConsegne, programmaPromemoria, testiPromemoria } from "./promemoria";
+import { oggiRoma, leggiConsegne, programmaPromemoria, quandoPromemoriaGiornata, testiPromemoria } from "./promemoria";
 import { decidiRiepilogo } from "./riepilogo";
 import { leggiConsegneConOrari, testoSchedine } from "./schedine";
 import { inviaDocumento, inviaMessaggio, inviaMessaggioSenzaFormato, modificaMessaggio } from "./telegram";
@@ -64,8 +64,11 @@ const programma = async (c: Contesto, a: Argomenti) => {
   const partite = await partiteDelGiorno(c.env.FOOTBALL_DATA_KEY, data, fetchDelMomento);
   const p = programmaPromemoria(partite, c.adesso);
   if (!p) return;
+  // Il promemoria e' per la prima partita di TUTTA la giornata, non di oggi: a giornata iniziata non si manda.
+  const quandoMs = quandoPromemoriaGiornata(await partiteGiornataConOrario(c.env.FOOTBALL_DATA_KEY, p.giornata, fetchDelMomento));
+  if (quandoMs === null || quandoMs <= c.adesso) return;
   // La voce resta in storage fino a `quandoMs`; `programmato` le da' 25 minuti di tolleranza invece di 10 (coda.ts).
-  await c.accoda("token", { chat: a.chat, giro: `prom-${p.giornata}-${data}`, catena: "promemoria", giornata: p.giornata, automatico: true, programmato: true }, p.quandoMs);
+  await c.accoda("token", { chat: a.chat, giro: `prom-${p.giornata}-${data}`, catena: "promemoria", giornata: p.giornata, automatico: true, programmato: true }, quandoMs);
 };
 
 const promemoriaGiocate = async (c: Contesto, a: Argomenti) => {

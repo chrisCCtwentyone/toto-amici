@@ -99,3 +99,12 @@ export async function leggiConsegne(fetcher: { fetch(input: string): Promise<Res
     return null;
   }
 }
+
+/**
+ * Quando mandare il promemoria: 30 minuti prima della prima partita di TUTTA la giornata (non di oggi: a giornata gia' iniziata
+ * le schedine sono chiuse). Come `orario_promemoria_giornata` del Python. Nessun orario valido = null.
+ */
+export function quandoPromemoriaGiornata(partiteGiornata: readonly { utcDate?: unknown }[]): number | null {
+  const orari = partiteGiornata.map((m) => (typeof m.utcDate === "string" ? Date.parse(m.utcDate) : NaN)).filter((o) => !Number.isNaN(o));
+  return orari.length ? orarioPromemoria(Math.min(...orari)) : null;
+}
