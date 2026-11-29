@@ -2898,8 +2898,15 @@ async def task_schedula_promemoria(context: ContextTypes.DEFAULT_TYPE):
         if not orari_oggi:
             return
 
-        prima_partita, giornata = min(orari_oggi, key=lambda x: x[0])
-        orario_promemoria = prima_partita - timedelta(minutes=30)
+        _, giornata = min(orari_oggi, key=lambda x: x[0])
+        # Il promemoria e' per la prima partita di TUTTA la giornata, non di oggi: a
+        # giornata gia' iniziata le schedine sono chiuse e scriverlo e' fuorviante.
+        url_giornata = f"https://api.football-data.org/v4/competitions/SA/matches?matchday={giornata}"
+        partite_giornata = richiedi_con_retry(url_giornata, headers={"X-Auth-Token": FOOTBALL_DATA_KEY}).json().get("matches", [])
+        orario_promemoria = orario_promemoria_giornata(partite_giornata, giornata)
+        if orario_promemoria is None:
+            return
+        orario_promemoria = orario_promemoria.astimezone(tz)
         ora_corrente = datetime.now(tz)
 
         if orario_promemoria > ora_corrente:
@@ -3653,6 +3660,7 @@ async def pubblica_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # 2. crea le password dei giocatori (/password NOME).
 # In prova i punti si calcolano ancora dalle foto: il bot non legge le schedine del sito.
 
+MINUTI_PROMEMORIA_PRIMA = 30   # il promemoria parte 30 minuti prima della prima partita della giornata
 MINUTI_SCADENZA_SCHEDINA = 5   # regolamento: bolletta 5 minuti prima della prima partita
 # Parole corte, senza accenti e senza doppie ambigue: si dettano a voce e si scrivono dal telefono.
 PAROLE_PASSWORD = (
@@ -3682,6 +3690,15 @@ def scadenze_schedine(partite):
         if orari:
             scadenze[numero] = min(orari) - timedelta(minutes=MINUTI_SCADENZA_SCHEDINA)
     return scadenze
+
+
+def orario_promemoria_giornata(partite, giornata):
+    """Quando mandare il promemoria: 30 minuti prima della prima partita di TUTTA la
+    giornata (la scadenza e' 5 minuti prima). None se la giornata non ha orari."""
+    scadenza = scadenze_schedine(partite).get(giornata)
+    if scadenza is None:
+        return None
+    return scadenza + timedelta(minutes=MINUTI_SCADENZA_SCHEDINA - MINUTI_PROMEMORIA_PRIMA)
 
 
 def giornata_aperta(partite, adesso, giocatori=None, gia_chiusa=0):
