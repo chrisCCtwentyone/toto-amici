@@ -10,7 +10,7 @@ const CHIAVI_DEL_SITO = ["snapshot", "segnale", "giornata_aperta"] as const;
 /** Il minimo che serve del binding KV (tipo strutturale: i test passano una Map). */
 export interface KVMinimo {
   get(chiave: string): Promise<string | null>;
-  put(chiave: string, valore: string): Promise<void>;
+  put(chiave: string, valore: string, opzioni?: { expirationTtl?: number }): Promise<void>;
 }
 
 /** Il KV di prova pronto alla scrittura, o un errore leggibile. */

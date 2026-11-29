@@ -12,6 +12,7 @@ import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, t
 import {
   assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
 } from "./google";
+import { creaSessioneAdmin, FrenoCodici, gestisciRichiestaAdmin, linkAdmin, nomeAttore, type RispostaAdmin } from "./admin";
 import { kvDiProvaSicuro } from "./kv";
 import { nuovaPassword } from "./password";
 import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
@@ -33,11 +34,11 @@ const TESTO_PROMEMORIA_SALTATO = `${PREFISSO_PROVA}Promemoria schedine saltato: 
 
 export const TESTO_NON_DISPONIBILE = "Non ancora disponibile sul bot di prova";
 /** Comandi del bot vero non ancora portati: si risponde, non si ignora. */
-const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/admin", "/importa", "/archiviastagione"]);
+const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/importa", "/archiviastagione"]);
 
 interface Update {
   update_id?: unknown;
-  message?: { text?: string; photo?: { file_id?: string }[]; from?: { id?: number }; chat?: { id?: number } };
+  message?: { text?: string; photo?: { file_id?: string }[]; from?: { id?: number; first_name?: string; last_name?: string }; chat?: { id?: number } };
   callback_query?: { id?: string; data?: string; from?: { id?: number }; message?: { message_id?: number; chat?: { id?: number } } };
 }
 
@@ -203,6 +204,7 @@ export class BotDO extends DurableObject<Env> {
       else await this.avviaCatena("token", { chat, giro, catena: "pubblica", forza: true, manuale: true });
     }
     else if (comando === "/password") await this.passwordGiocatore(token, chat, argomento);
+    else if (comando === "/admin") await this.paginaAdmin(token, chat, { id: utente, first_name: m.from?.first_name, last_name: m.from?.last_name });
     else if (comando === "/schedine") {
       const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
       const n = Number(g);
@@ -245,6 +247,37 @@ export class BotDO extends DurableObject<Env> {
       return;
     }
     await invia(`🔑 Nuova password di ${nome.toUpperCase()}:\n\n${password}\n\nVale SOLO sul KV di prova: il sito vero non la riconosce ancora (la tappa 6 lo collega al bot nuovo).`);
+  }
+
+  /** /admin: link personale alla pagina admin del sito (12 ore). In KV solo l'impronta del codice; il codice esce solo in questa risposta. */
+  private async paginaAdmin(token: string, chat: number, da: { id: number; first_name?: string; last_name?: string }): Promise<void> {
+    const invia = (t: string) => inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + t, fetchDelMomento);
+    let codice: string;
+    try {
+      codice = await creaSessioneAdmin(await kvDiProvaSicuro(this.env.KV_PROVA), { id: da.id, nome: nomeAttore(da) }, Date.now());
+    } catch (e) {
+      console.error("BotDO: sessione admin non creata:", e instanceof Error ? e.message : "errore");
+      await invia("❌ Non riesco a preparare il link sul KV di prova, riprova fra poco.");
+      return;
+    }
+    await invia(
+      `🔐 La tua pagina admin (vale 12 ore, e' solo tua: non inoltrarla):\n${linkAdmin(codice)}\n\n` +
+      "Il link vale SOLO sul KV di prova: il sito vero non lo riconosce ancora (la tappa 6 lo collega al bot nuovo). Per un link nuovo riscrivi /admin.",
+    );
+  }
+
+  private readonly frenoCodici = new FrenoCodici();
+
+  /** Chiamato dal Worker per /admin/chi-sono e /admin/correggi: decide il bot (R8), il Worker del sito e' solo un ponte. */
+  async richiestaAdmin(percorso: "chi-sono" | "correggi", autorizzazione: string | null, corpo: string): Promise<RispostaAdmin> {
+    try {
+      return await gestisciRichiestaAdmin(percorso, autorizzazione, corpo, {
+        kv: await kvDiProvaSicuro(this.env.KV_PROVA), eAdmin: (id) => this.eOwner(id), freno: this.frenoCodici, adessoMs: Date.now(), giocatori: GIOCATORI,
+      });
+    } catch (e) {
+      console.error("BotDO: richiesta admin non verificabile:", e instanceof Error ? e.message : "errore");
+      return { stato: 503, corpo: { errore: "Non riesco a verificare il link: riprova fra poco." } };
+    }
   }
 
   private async gestisciCallback(token: string, idUpdate: number, c: NonNullable<Update["callback_query"]>): Promise<void> {

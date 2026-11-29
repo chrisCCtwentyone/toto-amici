@@ -2,6 +2,7 @@
 // Su Sheets scrive solo in ombra, e solo su una copia (scrittura.ts); mai su KV; non imposta mai il webhook di Telegram (lo fa l'utente a mano, solo sul bot di prova).
 import type { BotDO } from "./do";
 import type { KVMinimo } from "./kv";
+import { codiceDaIntestazione } from "./admin";
 import { lavoriDovuti } from "./lavori";
 
 export { BotDO } from "./do";
@@ -26,7 +27,14 @@ export interface Env {
 }
 
 const MAX_CORPO = 1_000_000;
+const MAX_CORPO_ADMIN = 2_000;
 const ISTANZA_UNICA = "bot";
+
+const rispostaJson = (status: number, corpo: unknown) =>
+  new Response(JSON.stringify(corpo), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" },
+  });
 
 const stub = (env: Env) => env.BOT.get(env.BOT.idFromName(ISTANZA_UNICA));
 
@@ -54,6 +62,19 @@ export default {
       // Il corpo va al DO senza parse; se il DO fallisce l'update e' perso (al piu' una volta). Si risponde subito.
       ctx.waitUntil(stub(env).riceviUpdate(corpo));
       return new Response("ok");
+    }
+
+    // Ponte della pagina admin del sito: il Worker scarta solo il chiaramente storto, decide il DO (R8).
+    const admin = /^\/admin\/(chi-sono|correggi)$/.exec(url.pathname)?.[1] as "chi-sono" | "correggi" | undefined;
+    if (admin) {
+      if (req.method !== "POST") return rispostaJson(405, { errore: "metodo non ammesso" });
+      const autorizzazione = req.headers.get("authorization");
+      if (!codiceDaIntestazione(autorizzazione)) return rispostaJson(401, { errore: "Link non valido o scaduto: scrivi /admin al bot per averne uno nuovo." });
+      if (Number(req.headers.get("content-length") ?? 0) > MAX_CORPO_ADMIN) return rispostaJson(413, { errore: "Richiesta troppo grande." });
+      const corpo = await req.text();
+      if (corpo.length > MAX_CORPO_ADMIN) return rispostaJson(413, { errore: "Richiesta troppo grande." });
+      const r = await stub(env).richiestaAdmin(admin, autorizzazione, corpo);
+      return rispostaJson(r.stato, r.corpo);
     }
 
     return new Response("Non trovato", { status: 404 });
