@@ -100,3 +100,14 @@ export async function leggiFogliBackupConToken(idFoglio: string, token: string, 
   };
   return { giocate: valori(0), classifica: valori(1), cassa: valori(2) };
 }
+
+/** Foglio Stato (A:B), solo GET. Non solleva mai (R20): se Sheets non risponde o la risposta e' strana, [] e il chiamante usa il predefinito. */
+export async function leggiStatoAB(idFoglio: string, token: string, fetchFn: Fetch): Promise<Cella[][]> {
+  try {
+    const j = (await getConToken(idFoglio, token, "Lettura Stato", `/values/${encodeURIComponent("Stato!A:B")}`, fetchFn)) as { values?: unknown };
+    return Array.isArray(j.values) && j.values.every(Array.isArray) ? (j.values as Cella[][]) : [];
+  } catch (e) {
+    console.error("BotDO: foglio Stato non letto, uso il predefinito");
+    return [];
+  }
+}

@@ -108,3 +108,45 @@ describe("pubblica: costruisci + scrivi sul KV di prova", () => {
     expect([...st.m.keys()].some((k) => k.includes(":snap:"))).toBe(false);
   });
 });
+
+describe("pubblica: giornata aperta (blocco 2)", () => {
+  const prossima = (n: number) => ({ id: n, matchday: 30, utcDate: new Date(adesso + 3 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"), homeTeam: { name: "A" }, awayTeam: { name: "B" } });
+  const semina2 = (st: ReturnType<typeof storageFinto>, giro: string, extra: Record<string, unknown> = {}) =>
+    st.put(`dati:${giro}`, { classifica: g.input.classifica, cassa: g.input.cassa, giocate: g.input.giocate, partite: [...partiteRidotte(g.input.partiteFd), prossima(9001)], salvato: adesso, ...extra });
+
+  it("scrive giornata_aperta in KV, una volta sola finche' non cambia; forza la riscrive", async () => {
+    const st = storageFinto(); const kv = kvFinto();
+    await semina2(st, "g1");
+    await pubblicaCostruisci(contesto(st, kv, adesso), { giro: "g1" });
+    await pubblicaScrivi(contesto(st, kv, adesso), { giro: "g1", chat: 1 });
+    const aperta = JSON.parse(kv.dati.get("giornata_aperta")!);
+    expect(aperta.giornata).toBe(30);
+    kv.dati.delete("giornata_aperta");
+    await semina2(st, "g2");
+    await pubblicaCostruisci(contesto(st, kv, adesso), { giro: "g2" });
+    await pubblicaScrivi(contesto(st, kv, adesso), { giro: "g2", chat: 1 });
+    expect(kv.dati.has("giornata_aperta")).toBe(false); // invariata: non riscritta
+    await semina2(st, "g3");
+    await pubblicaCostruisci(contesto(st, kv, adesso), { giro: "g3", forza: true });
+    await pubblicaScrivi(contesto(st, kv, adesso), { giro: "g3", chat: 1, forza: true });
+    expect(kv.dati.has("giornata_aperta")).toBe(true);
+  });
+
+  it("giornata gia' chiusa nel foglio Stato: non si pubblica", async () => {
+    const st = storageFinto(); const kv = kvFinto();
+    await semina2(st, "g1", { giaChiusa: 30 });
+    await pubblicaCostruisci(contesto(st, kv, adesso), { giro: "g1" });
+    await pubblicaScrivi(contesto(st, kv, adesso), { giro: "g1", chat: 1 });
+    expect(kv.dati.has("giornata_aperta")).toBe(false);
+  });
+
+  it("anche con i dati dello snapshot illeggibili la giornata aperta esce (R37: le due cose sono indipendenti)", async () => {
+    const st = storageFinto(); const kv = kvFinto();
+    await st.put("dati:g1", { classifica: [], cassa: [], giocate: [], partite: [prossima(1)], salvato: adesso });
+    await pubblicaCostruisci(contesto(st, kv, adesso), { giro: "g1" });
+    await pubblicaScrivi(contesto(st, kv, adesso), { giro: "g1", chat: 1 });
+    expect(kv.dati.has("snapshot")).toBe(false);
+    expect(kv.dati.has("giornata_aperta")).toBe(true);
+  });
+});
+

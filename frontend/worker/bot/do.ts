@@ -12,10 +12,12 @@ import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, t
 import {
   assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
 } from "./google";
+import { kvDiProvaSicuro } from "./kv";
+import { nuovaPassword } from "./password";
 import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
 import { testoEsitoPubblica } from "./pubblicazione";
 import { idCopiaSicuro, scriviEsitoSuCopia } from "./scrittura";
-import { giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
+import { GIOCATORI, giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
 import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback } from "./telegram";
 import type { Env } from "./index";
 
@@ -31,7 +33,7 @@ const TESTO_PROMEMORIA_SALTATO = `${PREFISSO_PROVA}Promemoria schedine saltato: 
 
 export const TESTO_NON_DISPONIBILE = "Non ancora disponibile sul bot di prova";
 /** Comandi del bot vero non ancora portati: si risponde, non si ignora. */
-const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/password", "/correggi", "/admin", "/importa", "/archiviastagione"]);
+const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/admin", "/importa", "/archiviastagione"]);
 
 interface Update {
   update_id?: unknown;
@@ -200,6 +202,7 @@ export class BotDO extends DurableObject<Env> {
       if (!this.env.KV_PROVA) await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}KV di prova non configurato: niente da pubblicare.`, fetchDelMomento);
       else await this.avviaCatena("token", { chat, giro, catena: "pubblica", forza: true, manuale: true });
     }
+    else if (comando === "/password") await this.passwordGiocatore(token, chat, argomento);
     else if (comando === "/schedine") {
       const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
       const n = Number(g);
@@ -218,6 +221,30 @@ export class BotDO extends DurableObject<Env> {
       await this.avviaCatena("token", { chat, giro, catena: "ombra", giornata: n });
     } else if (NON_PORTATI.has(comando)) await inviaMessaggio(token, chat, `${TESTO_NON_DISPONIBILE}: usa il bot vero.`, fetchDelMomento);
     // Comandi sconosciuti: ignorati, come fa il bot vero.
+  }
+
+  /**
+   * /password NOME: nuova password per la scheda «Gioca» (la vecchia non vale piu'). Un solo handler: la password nasce, va in KV
+   * come impronta e torna a chi l'ha chiesta, senza passare dallo storage del DO ne' dai log. Solo sul KV di PROVA.
+   */
+  private async passwordGiocatore(token: string, chat: number, argomento: string | undefined): Promise<void> {
+    const nome = (argomento ?? "").trim().toLowerCase();
+    const invia = (t: string) => inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + t, fetchDelMomento);
+    if (!(GIOCATORI as readonly string[]).includes(nome)) {
+      await invia(`Uso: /password NOME\nGiocatori: ${GIOCATORI.map((g) => g.toUpperCase()).join(", ")}`);
+      return;
+    }
+    let password: string;
+    try {
+      const nuova = await nuovaPassword(Date.now());
+      await (await kvDiProvaSicuro(this.env.KV_PROVA)).put(`password_${nome.toUpperCase()}`, nuova.corpo);
+      password = nuova.password;
+    } catch (e) {
+      console.error("BotDO: password di", nome.toUpperCase(), "non salvata:", e instanceof Error ? e.message : "errore");
+      await invia(`❌ Password di ${nome.toUpperCase()} non salvata sul KV di prova, riprova fra poco.`);
+      return;
+    }
+    await invia(`🔑 Nuova password di ${nome.toUpperCase()}:\n\n${password}\n\nVale SOLO sul KV di prova: il sito vero non la riconosce ancora (la tappa 6 lo collega al bot nuovo).`);
   }
 
   private async gestisciCallback(token: string, idUpdate: number, c: NonNullable<Update["callback_query"]>): Promise<void> {

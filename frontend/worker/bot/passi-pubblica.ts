@@ -5,7 +5,8 @@
 import type { Cella } from "../calcolo";
 import { leggiAmbiente } from "../sheets";
 import { partiteStagione } from "./football";
-import { leggiFogliBackupConToken } from "./google";
+import { leggiFogliBackupConToken, leggiStatoAB } from "./google";
+import { giaChiusaDaStato, giornataAperta } from "./giornata-aperta";
 import { kvDiProvaSicuro } from "./kv";
 import {
   CACHE_PARTITE_MAX_VECCHIA_MS, CACHE_PARTITE_MS, conteggioFallimenti, copiaUsabile, improntaAvvisi, testoAvvisiSnapshot, testoFallimenti,
@@ -25,12 +26,13 @@ const CHIAVE_GENERATO_IL = "pub:generato_il";
 const CHIAVE_AVVISI_VISTI = "pub:avvisi_visti";
 const CHIAVE_FALLIMENTI = "pub:fallimenti";
 const CHIAVE_ULTIMO_ESITO = "pub:ultimo_esito";
+const CHIAVE_GIORNATA_APERTA = "pub:giornata_aperta";
 
 /** Un valore in DO SQLite non supera ~2 MB: lo snapshot a 38 giornate ne fa 1,6, quindi si spezza (e si ricompone nel passo dopo). */
 const DIMENSIONE_BLOCCO = 400_000;
 
 interface CopiaPartite { quando: number; partite: Record<string, unknown>[] }
-interface DatiLettura { giocate: Cella[][]; classifica: Cella[][]; cassa: Cella[][]; partite: Record<string, unknown>[] }
+interface DatiLettura { giocate: Cella[][]; classifica: Cella[][]; cassa: Cella[][]; partite: Record<string, unknown>[]; giaChiusa?: number }
 interface Costruito {
   stato: "ok" | "dati_illeggibili";
   avvisi: string[];
@@ -41,6 +43,8 @@ interface Costruito {
   generatoIl: string | null;
   segnale: string | null;
   blocchi: number;
+  /** Corpo JSON della giornata aperta (null a stagione finita o senza orari): si scrive in KV se cambia o con /pubblica. */
+  giornataAperta?: string | null;
 }
 
 const chiaveBlocco = (giro: unknown, i: number): string => `dati:${giro}:snap:${i}`;
@@ -72,8 +76,11 @@ export async function pubblicaLeggi(c: Contesto, a: Argomenti): Promise<void> {
   const prima = await c.storage.get<{ partite: Record<string, unknown>[] }>(`dati:${a.giro}`);
   if (!prima) throw new Error("dati delle partite assenti");
   const token = await c.token();
-  const fogli = await leggiFogliBackupConToken(leggiAmbiente(c.env).idFoglio, token.valore, fetchDelMomento);
-  await c.storage.put(`dati:${a.giro}`, { ...fogli, partite: prima.partite, salvato: c.adesso } satisfies DatiLettura & { salvato: number });
+  const idFoglio = leggiAmbiente(c.env).idFoglio;
+  const fogli = await leggiFogliBackupConToken(idFoglio, token.valore, fetchDelMomento);
+  // Il foglio Stato dice quale giornata e' gia' chiusa (non si riapre nemmeno se la prima partita slitta): se non risponde, 0.
+  const giaChiusa = giaChiusaDaStato(await leggiStatoAB(idFoglio, token.valore, fetchDelMomento));
+  await c.storage.put(`dati:${a.giro}`, { ...fogli, partite: prima.partite, giaChiusa, salvato: c.adesso } satisfies DatiLettura & { salvato: number });
 }
 
 // --- Passo 3: costruzione (solo CPU) ---
@@ -83,6 +90,8 @@ export async function pubblicaCostruisci(c: Contesto, a: Argomenti): Promise<voi
   if (!d) throw new Error("dati della lettura assenti");
   let esito: Costruito;
   let testo = "";
+  let aperta: string | null = null;
+  try { aperta = giornataAperta(d.partite, c.adesso, d.giaChiusa ?? 0); } catch (e) { console.error("BotDO: giornata aperta non calcolata"); }
   try {
     const adesso = new Date(c.adesso);
     const { snapshot, avvisi } = costruisciSnapshotConAvvisi(d.classifica, d.cassa, d.giocate, d.partite, adesso);
@@ -102,7 +111,7 @@ export async function pubblicaCostruisci(c: Contesto, a: Argomenti): Promise<voi
   const blocchi: string[] = [];
   for (let i = 0; i < testo.length; i += DIMENSIONE_BLOCCO) blocchi.push(testo.slice(i, i + DIMENSIONE_BLOCCO));
   for (const [i, b] of blocchi.entries()) await c.storage.put(chiaveBlocco(a.giro, i), { testo: b, salvato: c.adesso });
-  await c.storage.put(`dati:${a.giro}:esito`, { ...esito, blocchi: blocchi.length, salvato: c.adesso });
+  await c.storage.put(`dati:${a.giro}:esito`, { ...esito, blocchi: blocchi.length, giornataAperta: aperta, salvato: c.adesso });
   await c.storage.delete(`dati:${a.giro}`); // le tre letture non servono piu'
 }
 
@@ -137,6 +146,18 @@ async function segnalaAvvisi(c: Contesto, a: Argomenti, avvisi: readonly string[
   await c.storage.put(CHIAVE_AVVISI_VISTI, nuova); // dopo l'invio: se questo fallisce l'avviso si ripete al giro dopo
 }
 
+/** Giornata aperta sul KV di prova: solo se cambiata (o forzata). R37: non solleva mai, un errore e' solo loggato. */
+async function pubblicaGiornataAperta(c: Contesto, a: Argomenti, corpo: string | null | undefined): Promise<void> {
+  if (!corpo) return;
+  try {
+    if (a.forza !== true && corpo === (await c.storage.get<string>(CHIAVE_GIORNATA_APERTA))) return;
+    await (await kvDiProvaSicuro(c.env.KV_PROVA)).put("giornata_aperta", corpo);
+    await c.storage.put(CHIAVE_GIORNATA_APERTA, corpo); // dopo la scrittura: se il KV rifiuta si riprova al giro dopo
+  } catch (e) {
+    console.error("BotDO: giornata aperta non pubblicata:", e instanceof Error ? e.message : "errore");
+  }
+}
+
 export async function pubblicaScrivi(c: Contesto, a: Argomenti): Promise<void> {
   const e = await c.storage.get<Costruito>(`dati:${a.giro}:esito`);
   if (!e) throw new Error("esito della costruzione assente");
@@ -145,6 +166,7 @@ export async function pubblicaScrivi(c: Contesto, a: Argomenti): Promise<void> {
       // Niente snapshot, niente segnale: il sito continua a mostrare l'ultimo buono. Un solo avviso finche' il problema non cambia.
       const avviso = `Snapshot NON pubblicato, dati illeggibili: ${e.errore ?? "errore"}`;
       await segnalaAvvisi(c, a, [avviso]);
+      await pubblicaGiornataAperta(c, a, e.giornataAperta); // non dipende dallo snapshot
       await registraEsito(c, { stato: "dati_illeggibili", byte: 0, avvisi: [avviso], errore: e.errore }, a);
       return;
     }
@@ -161,6 +183,7 @@ export async function pubblicaScrivi(c: Contesto, a: Argomenti): Promise<void> {
     }
     // Il segnale va DOPO lo snapshot (il sito riscarica lo snapshot quando il segnale annuncia un'impronta nuova) e a ogni giro.
     await kv.put("segnale", e.segnale);
+    await pubblicaGiornataAperta(c, a, e.giornataAperta);
     await segnalaAvvisi(c, a, e.avvisi);
     await registraEsito(c, { stato: e.cambiato ? "pubblicato" : "invariato", byte, avvisi: e.avvisi, errore: null }, a);
   } finally {
