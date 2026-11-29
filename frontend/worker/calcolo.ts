@@ -48,7 +48,7 @@ const CHIAVE_RISULTATI_MANUALI = "risultati_manuali";
 
 // I caratteri che str.strip() e \s di Python considerano spazi. trim() di JS ha
 // in piu' ﻿ e in meno \x1c-\x1f e \x85.
-const SPAZI = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+export const SPAZI = "\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
 const RE_BORDI = new RegExp(`^[${SPAZI}]+|[${SPAZI}]+$`, "g");
 const RE_SPAZI = new RegExp(`[${SPAZI}]+`, "g");
 
@@ -155,7 +155,7 @@ export function abbinaPartitaConOrdine<P extends Partita>(nomeSheet: unknown, pa
 /** abbinaPartitaConOrdine per molte righe della stessa giornata: le forme delle squadre
  * si calcolano una volta sola, alla prima riga (Python le ricalcola a ogni riga e a ogni
  * taglio: stesso risultato, ma a freddo costava ~10 ms di CPU su una giornata vera). */
-function abbinatore<P extends Partita>(partite: P[]): (nomeSheet: unknown) => [P | null, boolean] {
+export function abbinatore<P extends Partita>(partite: P[]): (nomeSheet: unknown) => [P | null, boolean] {
   let forme: [Set<string>, Set<string>][] | undefined;
   let formeNote: Set<string>;
   return (nomeSheet) => {

@@ -140,7 +140,7 @@ async function svuotaAlarm(bot: BotDO, st: ReturnType<typeof storageFinto>) {
 // 2026-11-22 08:03 a Roma (CET, UTC+1) = 07:03 UTC: slot "confronto"; 08:10 e' lo slot "anomalie" (non ancora portato).
 const SLOT_0803 = Date.UTC(2026, 10, 22, 7, 3);
 const SLOT_ANOMALIE = Date.UTC(2026, 10, 22, 11, 10); // 12:10 Roma: solo anomalie
-const SENZA_SLOT = Date.UTC(2026, 10, 22, 7, 30);
+const SENZA_SLOT = Date.UTC(2026, 10, 22, 2, 30); // 03:30 Roma: pausa notturna, nessun lavoro (alle 08:30 c'e' la pubblicazione)
 const CHIAVE_0803 = "fatto:confronto:2026-11-22:08:03";
 
 const testi = () => telegram().map((c) => String(c.corpo.text ?? ""));
@@ -179,7 +179,7 @@ describe("lavori dovuti nel DO", () => {
   it("nessuno slot dovuto: niente segnalibro e niente avvio", async () => {
     const { bot, st } = nuovoBot();
     await bot.cron(SENZA_SLOT, lavoriDovuti(SENZA_SLOT));
-    expect([...st.m.keys()].filter((k) => k.startsWith("fatto:"))).toEqual([]);
+    expect([...st.m.keys()].filter((k) => k.startsWith("fatto:") && !k.startsWith("fatto:pubblica"))).toEqual([]);
     expect(st.alarm).toBeNull();
   });
 
@@ -189,7 +189,7 @@ describe("lavori dovuti nel DO", () => {
     st.m.set("fatto:confronto:2026-11-15:08:03", 1); // 7 giorni prima: resta
     st.m.set("fatto:confronto:2026-11-21:23:03", 1);
     await bot.cron(SLOT_0803, lavoriDovuti(SLOT_0803));
-    expect([...st.m.keys()].filter((k) => k.startsWith("fatto:")).sort()).toEqual(
+    expect([...st.m.keys()].filter((k) => k.startsWith("fatto:") && !k.startsWith("fatto:pubblica")).sort()).toEqual(
       ["fatto:confronto:2026-11-15:08:03", "fatto:confronto:2026-11-21:23:03", CHIAVE_0803]);
   });
 });

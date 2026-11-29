@@ -1,5 +1,5 @@
 // BotDO: istanza unica, SQLite. Riceve gli update dal Worker, li gestisce uno alla volta e fa girare la coda dei passi.
-// Su Sheets scrive solo in ombra su una copia (scrittura.ts); mai KV, mai Gemini, mai il webhook impostato da qui. Sezioni 1-3 di docs/BOT-CLOUDFLARE-TAPPA3.md.
+// Su Sheets scrive solo in ombra su una copia (scrittura.ts); sul KV solo quello di PROVA (kv.ts); mai Gemini, mai il webhook impostato da qui. Sezioni 1-3 di docs/BOT-CLOUDFLARE-TAPPA3.md.
 import { DurableObject } from "cloudflare:workers";
 import { calcolaGiornata, escapeMarkdown, rigaEDellaGiornata, type Cella, type EsitoCalcolo, type Partita } from "../calcolo";
 import { leggiAmbiente, SCOPE_SCRITTURA } from "../sheets";
@@ -12,6 +12,8 @@ import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, t
 import {
   assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
 } from "./google";
+import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
+import { testoEsitoPubblica } from "./pubblicazione";
 import { idCopiaSicuro, scriviEsitoSuCopia } from "./scrittura";
 import { giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
 import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback } from "./telegram";
@@ -29,7 +31,7 @@ const TESTO_PROMEMORIA_SALTATO = `${PREFISSO_PROVA}Promemoria schedine saltato: 
 
 export const TESTO_NON_DISPONIBILE = "Non ancora disponibile sul bot di prova";
 /** Comandi del bot vero non ancora portati: si risponde, non si ignora. */
-const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/pubblica", "/password", "/correggi", "/admin", "/importa", "/archiviastagione"]);
+const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/password", "/correggi", "/admin", "/importa", "/archiviastagione"]);
 
 interface Update {
   update_id?: unknown;
@@ -128,6 +130,8 @@ export class BotDO extends DurableObject<Env> {
       case "anomalie": await this.avviaCatena("anomalie-partite", { ...base, catena: "anomalie" }); break;
       case "riepilogo": await this.avviaCatena("token", { ...base, catena: "riepilogo" }); break;
       case "backup": await this.avviaCatena("token", { ...base, catena: "backup" }); break;
+      // Senza KV di prova configurato non c'e' niente da pubblicare: si salta in silenzio (R37: mai un errore per questo).
+      case "pubblica": if (this.env.KV_PROVA) await this.avviaCatena("token", { ...base, catena: "pubblica" }); break;
     }
   }
 
@@ -192,6 +196,10 @@ export class BotDO extends DurableObject<Env> {
     } else if (comando === "/status") await this.avviaCatena("token", { chat, giro, catena: "status" });
     else if (comando === "/riepilogo") await this.avviaCatena("token", { chat, giro, catena: "riepilogo", forza: true });
     else if (comando === "/backup") await this.avviaCatena("token", { chat, giro, catena: "backup" });
+    else if (comando === "/pubblica") {
+      if (!this.env.KV_PROVA) await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}KV di prova non configurato: niente da pubblicare.`, fetchDelMomento);
+      else await this.avviaCatena("token", { chat, giro, catena: "pubblica", forza: true, manuale: true });
+    }
     else if (comando === "/schedine") {
       const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
       const n = Number(g);
@@ -277,6 +285,12 @@ export class BotDO extends DurableObject<Env> {
     console.error(`BotDO: passo ${voce.passo} fallito: ${messaggio}`);
     await this.pulisci(voce);
     const { giornata, automatico } = voce.argomenti as { giornata?: number; automatico?: boolean };
+    if (catenaDi(voce.argomenti) === "pubblica" && voce.argomenti.manuale !== true) {
+      // Giro automatico: un blip isolato non merita un messaggio, il quarto di fila si'.
+      const f = await contaFallimento(this.contesto(), messaggio);
+      if (f.avvisa) await this.avvisa(voce, PREFISSO_PROVA + f.testo);
+      return;
+    }
     await this.avvisa(voce, testoErrore(catenaDi(voce.argomenti), messaggio, { giornata, automatico }));
   }
 
@@ -449,6 +463,17 @@ export class BotDO extends DurableObject<Env> {
         if (!token) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
         const testo = dati.giornata === null ? TESTO_FOOTBALL_NON_RAGGIUNGIBILE : testoStatus(dati.giornata, dati.presenti);
         await inviaMessaggio(token, chat, testo, fetchDelMomento);
+        return;
+      }
+      case "pubblica-partite": await pubblicaPartite(this.contesto(), voce.argomenti); return;
+      case "pubblica-leggi": await pubblicaLeggi(this.contesto(), voce.argomenti); return;
+      case "pubblica-costruisci": await pubblicaCostruisci(this.contesto(), voce.argomenti); return;
+      case "pubblica-scrivi": {
+        await pubblicaScrivi(this.contesto(), voce.argomenti);
+        if (voce.argomenti.manuale !== true) return;
+        const esito = await ultimoEsitoPubblicazione(this.ctx, giro);
+        const t = this.env.TELEGRAM_TOKEN_PROVA;
+        if (esito && t) await inviaMessaggioSenzaFormato(t, chat, PREFISSO_PROVA + testoEsitoPubblica(esito), fetchDelMomento);
         return;
       }
       default:

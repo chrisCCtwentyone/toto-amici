@@ -9,6 +9,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 
 const RADICE = join(__dirname, "..");
+/** Il namespace KV vero del sito (binding SNAPSHOT di wrangler.jsonc): il bot non deve mai poterlo configurare. */
+const ID_KV_VERO = "8d3b3469dfc04ab8a760adb74cd6173c";
 const CARTELLA_BOT = join(__dirname, "bot");
 
 /** Toglie i commenti a riga intera del jsonc (nessun commento di coda, nessun URL nei valori). */
@@ -25,9 +27,15 @@ describe("configurazione wrangler.bot.jsonc", () => {
     expect(conf.name).toBe("toto-amici-bot-cf");
     expect(conf.name).not.toBe(leggiJsonc("wrangler.jsonc").name);
   });
-  it("niente KV e niente assets", () => {
-    expect(conf.kv_namespaces).toBeUndefined();
+  it("niente assets; KV solo il namespace di PROVA (binding KV_PROVA), mai quello vero del sito", () => {
     expect(conf.assets).toBeUndefined();
+    const kv = (conf.kv_namespaces ?? []) as { binding: string; id: string }[];
+    expect(kv.length).toBeLessThanOrEqual(1);
+    for (const k of kv) {
+      expect(k.binding).toBe("KV_PROVA");
+      expect(k.id).not.toBe(ID_KV_VERO);
+      expect(k.id).not.toBe(leggiJsonc("wrangler.jsonc").kv_namespaces?.[0]?.id);
+    }
   });
   it("DO SQLite BotDO e service binding SITO verso toto-amici", () => {
     expect(conf.migrations[0].new_sqlite_classes).toEqual(["BotDO"]);
@@ -54,8 +62,17 @@ describe("codice del bot", () => {
   it("lo scope di scrittura lo usa solo il passo della scrittura in ombra", () => {
     for (const [f, t] of sorgenti) if (!/(do|google)\.ts$/.test(f)) expect(t, f).not.toMatch(/SCOPE_SCRITTURA/);
   });
-  it("nessun uso di KV", () => {
-    for (const [f, t] of sorgenti) expect(t, f).not.toMatch(/SNAPSHOT|KVNamespace/);
+  it("KV: mai il binding SNAPSHOT del sito, mai l'ID vero; KV_PROVA si usa solo attraverso kvDiProvaSicuro", () => {
+    for (const [f, t] of sorgenti) {
+      expect(t, f).not.toMatch(/SNAPSHOT|KVNamespace/);
+      expect(t, f).not.toContain(ID_KV_VERO);
+      // Ogni uso di env.KV_PROVA (a parte la dichiarazione del tipo in index.ts) deve passare dalla guardia.
+      for (const m of t.matchAll(/\.KV_PROVA\b/g)) {
+        const riga = t.slice(Math.max(0, m.index! - 40), m.index! + 20);
+        const soloControllo = /if \(!?this\.env\.KV_PROVA\)/.test(riga); // «c'e' il binding?», senza leggere o scrivere
+        if (!soloControllo) expect(riga, `${f}: ${riga}`).toMatch(/kvDiProvaSicuro\(/);
+      }
+    }
   });
   it("nessuna chiamata a setWebhook in tutto il codice del Worker", () => {
     for (const f of filesTs(__dirname)) expect(readFileSync(f, "utf8"), f).not.toMatch(/setWebhook/i);

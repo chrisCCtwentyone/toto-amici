@@ -6,8 +6,8 @@ export type NomePasso =
   | "programma" | "promemoria-giocate" | "promemoria-consegne" | "promemoria-invio"
   | "anomalie-partite" | "anomalie-giocate" | "anomalie-invio"
   | "riepilogo-leggi" | "riepilogo-invio" | "backup-leggi" | "backup-invio"
-  | "partite" | "schedine";
-export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine";
+  | "partite" | "schedine" | "pubblica-partite" | "pubblica-leggi" | "pubblica-costruisci" | "pubblica-scrivi";
+export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica";
 
 /** I passi di ogni tipo di lavoro, in ordine: la voce porta `catena` negli argomenti (se manca, "status"). Un solo I/O per passo (10 ms di CPU). */
 const CATENE: Record<Catena, readonly NomePasso[]> = {
@@ -26,6 +26,8 @@ const CATENE: Record<Catena, readonly NomePasso[]> = {
   // Conversazione: scarica le partite e richiama la macchina a stati.
   partite: ["partite"],
   schedine: ["schedine"],
+  // Snapshot sul KV di PROVA (passi-pubblica.ts): costruire e scrivere lo snapshot sono due passi, per i 10 ms di CPU.
+  pubblica: ["token", "pubblica-partite", "pubblica-leggi", "pubblica-costruisci", "pubblica-scrivi"],
 };
 
 export const catenaDi = (argomenti: Record<string, unknown>): Catena =>

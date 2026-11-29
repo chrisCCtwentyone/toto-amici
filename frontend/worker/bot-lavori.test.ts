@@ -47,13 +47,13 @@ describe("lavoriDovuti", () => {
   it("finestra: a slot+14 dovuto, a slot+15 no", () => {
     // 09:17 riepilogo, 17 dic 2026 (inverno): 09:17 Roma = 08:17 UTC
     const base = Date.UTC(2026, 11, 17, 8, 17);
-    expect(lavoriDovuti(base - 60_000)).toEqual([]);
-    expect(lavoriDovuti(base + 14 * 60_000).map((l) => l.lavoro)).toEqual(["riepilogo"]);
-    expect(lavoriDovuti(base + 15 * 60_000)).toEqual([]);
+    expect(lavoriDovuti(base - 60_000).map((l) => l.lavoro)).not.toContain("riepilogo");
+    expect(lavoriDovuti(base + 14 * 60_000).map((l) => l.lavoro)).toContain("riepilogo");
+    expect(lavoriDovuti(base + 15 * 60_000).map((l) => l.lavoro)).not.toContain("riepilogo");
   });
 
   it("chiave e campi", () => {
-    expect(lavoriDovuti(Date.UTC(2026, 11, 17, 9, 12))).toEqual([
+    expect(lavoriDovuti(Date.UTC(2026, 11, 17, 9, 12)).filter((l) => l.lavoro !== "pubblica")).toEqual([
       { lavoro: "promemoria", data: "2026-12-17", slot: "10:02", chiave: "fatto:promemoria:2026-12-17:10:02" },
     ]);
   });

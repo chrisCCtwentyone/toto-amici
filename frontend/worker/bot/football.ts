@@ -1,6 +1,7 @@
 // Football-Data: giornata corrente (come ottieni_giornata_corrente di bot_telegram.py). Una sola chiamata, con retry.
 import type { Partita } from "../calcolo";
 import { richiediConRetry } from "../sheets";
+import { partiteRidotte } from "./pubblicazione";
 
 /** La giornata, o null se l'API non risponde (mai 1 di ripiego: il chiamante deve saltare il giro). */
 export async function giornataCorrente(chiave: string | undefined, fetchFn: typeof fetch): Promise<number | null> {
@@ -61,4 +62,12 @@ export async function partiteGiornataConOrario(chiave: string | undefined, giorn
   if (!Array.isArray(matches)) throw new Error("Football-Data: matches non e' una lista");
   const nomi = (s: { name?: unknown; shortName?: unknown } | undefined) => ({ name: s?.name as string, shortName: s?.shortName as string });
   return matches.map((m: PartitaConOrario) => ({ homeTeam: nomi(m.homeTeam), awayTeam: nomi(m.awayTeam), status: m.status, utcDate: m.utcDate }));
+}
+
+/** Tutte le partite della stagione, ridotte (come partite_football_data del Python): una chiamata. Lista vuota = errore. */
+export async function partiteStagione(chiave: string | undefined, fetchFn: typeof fetch): Promise<Record<string, unknown>[]> {
+  if (!chiave) throw new Error("FOOTBALL_DATA_KEY mancante");
+  const r = await richiediConRetry("Football-Data", "https://api.football-data.org/v4/competitions/SA/matches",
+    { headers: { "X-Auth-Token": chiave } }, fetchFn);
+  return partiteRidotte(await r.json());
 }

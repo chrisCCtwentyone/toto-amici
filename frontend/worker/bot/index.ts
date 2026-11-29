@@ -1,6 +1,7 @@
 // Bot su Cloudflare, tappa 3: il Worker controlla solo il segreto, passa il corpo grezzo al DO e risponde subito 200.
 // Su Sheets scrive solo in ombra, e solo su una copia (scrittura.ts); mai su KV; non imposta mai il webhook di Telegram (lo fa l'utente a mano, solo sul bot di prova).
 import type { BotDO } from "./do";
+import type { KVMinimo } from "./kv";
 import { lavoriDovuti } from "./lavori";
 
 export { BotDO } from "./do";
@@ -18,6 +19,8 @@ export interface Env {
   /** ID della COPIA del foglio, su cui (e solo su cui) il bot di prova scrive in ombra. Rifiutato se uguale a SPREADSHEET_ID. */
   SPREADSHEET_ID_COPIA?: string;
   FOOTBALL_DATA_KEY?: string;
+  /** KV di PROVA (mai quello del sito): ci si scrive solo da kv.ts, che rifiuta un namespace senza il marcatore di prova. */
+  KV_PROVA?: KVMinimo;
   /** ID Telegram dell'owner, stesso formato di ADMIN_ID su Render (intero). Solo lui puo' usare il bot di prova. */
   ADMIN_ID?: string;
 }

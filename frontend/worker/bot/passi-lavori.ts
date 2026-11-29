@@ -230,6 +230,7 @@ export function testoErrore(catena: string, messaggio: string, extra: { giornata
     status: "controllo dello status", programma: "controllo del promemoria", promemoria: "promemoria delle schedine",
     anomalie: "controllo delle anomalie", riepilogo: "riepilogo", schedine: "comando /schedine",
     partite: "passo della conversazione (conversazione annullata, scrivi /start)",
+    pubblica: "pubblicazione dello snapshot",
   };
   const vecchie = catena === "status" || catena === "confronto" || catena === "giornata";
   return `${extra.automatico || !vecchie ? PREFISSO_PROVA : ""}❌ Errore durante il ${cosa[catena] ?? catena}: ${m}`;
