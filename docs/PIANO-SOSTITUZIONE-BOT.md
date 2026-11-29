@@ -49,7 +49,7 @@ Il bot nuovo oggi ha il permesso di sola lettura. Gli diamo la scrittura, ma sol
 
 Oggi lo snapshot, la «giornata aperta», le password dei giocatori e la pagina admin del sito dipendono dal bot su Render.
 
-**Stato 29/11**: blocco 1 scritto e committato (branch `bot-cf-tappa3`, commit `9a0128f`), non ancora pubblicato. Per provarlo serve un KV di PROVA vuoto: **TU** crei il namespace (Cloudflare → Workers & Pages → KV → Create namespace, nome `toto-amici-bot-prova`) e mi dai l'id; poi lo collego, pubblichi e provi `/pubblica`. Da misurare al primo giro: la CPU della costruzione dello snapshot (vedi `PROJECT_LOG.md` del branch).
+**Stato 29/11 sera**: **blocco 1 FATTO**. Pubblicato sul Worker di prova con un KV di PROVA (`toto-amici-bot-prova`): `/pubblica` risponde «Snapshot pubblicato (302.9 KB)», e lo snapshot nel KV di prova ha 0 differenze con quello vero del sito (stessa impronta). CPU misurata: la costruzione costa 60 ms in un alarm del Durable Object, esito ok, quindi non va spezzata (il limite di 10 ms vale per le richieste del Worker esterno, non per gli alarm). Da osservare ancora: un giro automatico (minuti :07 :22 :37 :52). Prossimo: blocco 2 (giornata aperta e `/password NOME`).
 
 - **IO**, uno alla volta, ciascuno provato prima con un bot di prova e un KV di prova, non quello vero:
   1. pubblicazione dello snapshot e `/pubblica`;
