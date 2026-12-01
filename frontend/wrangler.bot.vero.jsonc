@@ -1,0 +1,19 @@
+{
+  // IL PASSAGGIO (tappa 6): stesso Worker `toto-amici-bot-cf`, ma in MODO VERO. Si pubblica SOLO insieme all'utente, una sera senza partite,
+  // con `bash scripts/passaggio-bot.sh` (che prima spegne il bot di Render). Per tornare in prova basta ripubblicare wrangler.bot.jsonc.
+  // Differenze dal file di prova: MODO_VERO="si" (scrive sul foglio vero, parla col token vero a tutti gli admin, niente "[PROVA]")
+  // e KV_BOT punta al KV VERO del sito (snapshot, segnale, password, sessioni admin). Segreti in piu': TELEGRAM_TOKEN (e ADMIN_IDS se serve).
+  "name": "toto-amici-bot-cf",
+  "account_id": "ccb3992ef30baf5bc5eb29eab8da711a",
+  "main": "worker/bot/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "BotDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BotDO"] }],
+  "services": [{ "binding": "SITO", "service": "toto-amici" }],
+  "vars": { "MODO_VERO": "si" },
+  "kv_namespaces": [{ "binding": "KV_BOT", "id": "8d3b3469dfc04ab8a760adb74cd6173c" }],
+  "observability": { "enabled": true }
+}

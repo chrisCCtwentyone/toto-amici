@@ -7,8 +7,9 @@ export type NomePasso =
   | "anomalie-partite" | "anomalie-giocate" | "anomalie-invio"
   | "riepilogo-leggi" | "riepilogo-invio" | "backup-leggi" | "backup-invio"
   | "partite" | "schedine" | "pubblica-partite" | "pubblica-leggi" | "pubblica-costruisci" | "pubblica-scrivi"
-  | "importa-scelta" | "importa-stato" | "importa-sito" | "importa-scrivi" | "importa-confronta" | "importa-chiudi" | "importa-invio" | "manuale-salva";
-export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa" | "manuale";
+  | "importa-scelta" | "importa-stato" | "importa-sito" | "importa-scrivi" | "importa-confronta" | "importa-chiudi" | "importa-invio" | "manuale-salva"
+  | "correggi-scelta" | "correggi-leggi" | "correggi-applica" | "correggi-salva" | "correggi-invio";
+export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa" | "manuale" | "correggi";
 
 /** I passi di ogni tipo di lavoro, in ordine: la voce porta `catena` negli argomenti (se manca, "status"). Un solo I/O per passo (10 ms di CPU). */
 const CATENE: Record<Catena, readonly NomePasso[]> = {
@@ -35,6 +36,8 @@ const CATENE: Record<Catena, readonly NomePasso[]> = {
   importa: ["token-scrittura", "importa-scelta", "importa-stato", "importa-sito", "importa-scrivi", "importa-confronta", "importa-chiudi", "importa-invio"],
   // Risultato inserito a mano: lo memorizza in Stato (COPIA), poi rifa il calcolo e la scrittura in ombra col risultato in piu' (manualiExtra).
   manuale: ["token-scrittura", "manuale-salva", "token", "leggi", "scrivi-ombra", "verifica-ombra"],
+  // /correggi e /admin/correggi (passi-correggi.ts): schedina del sito corretta sul KV; la quota di una schedina gia' nel foglio anche sul foglio.
+  correggi: ["token-scrittura", "correggi-scelta", "correggi-leggi", "correggi-applica", "correggi-salva", "correggi-invio"],
 };
 
 export const catenaDi = (argomenti: Record<string, unknown>): Catena =>

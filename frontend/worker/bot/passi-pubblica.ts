@@ -14,7 +14,8 @@ import {
 } from "./pubblicazione";
 import { costruisciSnapshotConAvvisi, costruisciSegnale, improntaSnapshot, serializzaSnapshot } from "./snapshot";
 import { inviaMessaggio } from "./telegram";
-import { PREFISSO_PROVA, type Contesto } from "./passi-lavori";
+import type { Contesto } from "./passi-lavori";
+import { prefisso, tokenTelegramDi } from "./modo";
 
 type Argomenti = Record<string, unknown>;
 const fetchDelMomento: typeof fetch = (input, init) => fetch(input, init);
@@ -140,9 +141,9 @@ async function segnalaAvvisi(c: Contesto, a: Argomenti, avvisi: readonly string[
     return;
   }
   if (nuova === vista) return;
-  const token = c.env.TELEGRAM_TOKEN_PROVA;
+  const token = tokenTelegramDi(c.env);
   if (!token) return;
-  await inviaMessaggio(token, a.chat as number, PREFISSO_PROVA + testoAvvisiSnapshot(avvisi), fetchDelMomento);
+  await inviaMessaggio(token, a.chat as number, prefisso() + testoAvvisiSnapshot(avvisi), fetchDelMomento);
   await c.storage.put(CHIAVE_AVVISI_VISTI, nuova); // dopo l'invio: se questo fallisce l'avviso si ripete al giro dopo
 }
 
@@ -151,7 +152,7 @@ async function pubblicaGiornataAperta(c: Contesto, a: Argomenti, corpo: string |
   if (!corpo) return;
   try {
     if (a.forza !== true && corpo === (await c.storage.get<string>(CHIAVE_GIORNATA_APERTA))) return;
-    await (await kvDiProvaSicuro(c.env.KV_PROVA)).put("giornata_aperta", corpo);
+    await (await kvDiProvaSicuro(c.env.KV_BOT)).put("giornata_aperta", corpo);
     await c.storage.put(CHIAVE_GIORNATA_APERTA, corpo); // dopo la scrittura: se il KV rifiuta si riprova al giro dopo
   } catch (e) {
     console.error("BotDO: giornata aperta non pubblicata:", e instanceof Error ? e.message : "errore");
@@ -170,7 +171,7 @@ export async function pubblicaScrivi(c: Contesto, a: Argomenti): Promise<void> {
       await registraEsito(c, { stato: "dati_illeggibili", byte: 0, avvisi: [avviso], errore: e.errore }, a);
       return;
     }
-    const kv = await kvDiProvaSicuro(c.env.KV_PROVA);
+    const kv = await kvDiProvaSicuro(c.env.KV_BOT);
     if (e.segnale === null) throw new Error("segnale non costruito");
     let byte = 0;
     if (e.cambiato) {

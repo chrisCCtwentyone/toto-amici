@@ -15,7 +15,8 @@ import {
   CHIAVE_STATO_SCHEDINE_SITO, CHIAVE_STATO_TENTATIVI, MAX_TENTATIVI_IMPORTAZIONE, differenzeSitoFoglio, giornateDaFare, righeDaConsegna,
   righeSchedinaEsistente, statoConChiave, tentativiImportazione, testoImportazione, valoreStato, type EsitoImportazione,
 } from "./importazione";
-import { PREFISSO_PROVA, type Contesto } from "./passi-lavori";
+import type { Contesto } from "./passi-lavori";
+import { prefisso, tokenTelegramDi } from "./modo";
 import { leggiConsegneComplete } from "./schedine";
 import { idCopiaSicuro, appendGiocateSuCopia, scriviStatoSuCopia } from "./scrittura";
 import { inviaMessaggioSenzaFormato } from "./telegram";
@@ -213,9 +214,9 @@ export async function importaInvio(c: Contesto, a: Argomenti): Promise<void> {
   if (!testo) return;
   // Come il Python: il giro automatico tace se il testo e' uguale all'ultimo (altrimenti 144 messaggi al giorno), /importa risponde sempre.
   if (a.forza !== true && testo === (await c.storage.get<string>(CHIAVE_ULTIMO_TESTO))) return;
-  const t = c.env.TELEGRAM_TOKEN_PROVA;
-  if (!t) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
-  await inviaMessaggioSenzaFormato(t, a.chat as number, PREFISSO_PROVA + testo, fetchDelMomento);
+  const t = tokenTelegramDi(c.env);
+  if (!t) throw new Error("token Telegram mancante");
+  await inviaMessaggioSenzaFormato(t, a.chat as number, prefisso() + testo, fetchDelMomento);
   await c.storage.put(CHIAVE_ULTIMO_TESTO, testo); // dopo l'invio: se questo fallisce il testo si ripete al giro dopo
 }
 

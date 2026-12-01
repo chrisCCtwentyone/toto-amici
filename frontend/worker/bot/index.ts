@@ -13,6 +13,9 @@ export interface Env {
   SITO: Fetcher;
   // Segreti: si impostano a parte, mai nel repo.
   TELEGRAM_TOKEN_PROVA?: string;
+  /** Solo nella config del passaggio (wrangler.bot.vero.jsonc): token vero e interruttore del modo vero. */
+  TELEGRAM_TOKEN?: string;
+  MODO_VERO?: string;
   TELEGRAM_SECRET?: string;
   /** JSON del service account di SOLA LETTURA (Visualizzatore sul foglio). */
   GOOGLE_SERVICE_ACCOUNT?: string;
@@ -21,7 +24,7 @@ export interface Env {
   SPREADSHEET_ID_COPIA?: string;
   FOOTBALL_DATA_KEY?: string;
   /** KV di PROVA (mai quello del sito): ci si scrive solo da kv.ts, che rifiuta un namespace senza il marcatore di prova. */
-  KV_PROVA?: KVMinimo;
+  KV_BOT?: KVMinimo;
   /** ID Telegram dell'owner, stesso formato di ADMIN_ID su Render (intero). Solo lui puo' usare il bot di prova. */
   ADMIN_ID?: string;
   /** Altri admin, separati da virgola (come ADMIN_IDS su Render). Sul Worker di prova NON si imposta: in prova scrive solo all'owner. */

@@ -8,7 +8,7 @@ import { transizione, type Evento, type StatoConversazione } from "./conversazio
 import { confrontaConFoglio, testoConfronto } from "./confronto";
 import { giornataCorrente, partiteGiornata } from "./football";
 import { oraDiRoma, type LavoroDovuto } from "./lavori";
-import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, testoErrore, type Contesto } from "./passi-lavori";
+import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, testoErrore, type Contesto } from "./passi-lavori";
 import {
   assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
 } from "./google";
@@ -16,13 +16,16 @@ import { leggiAdminIds, tracciaAzione } from "./admins";
 import { creaSessioneAdmin, FrenoCodici, gestisciRichiestaAdmin, linkAdmin, nomeAttore, type RispostaAdmin } from "./admin";
 import { kvDiProvaSicuro } from "./kv";
 import { manualeSalva } from "./manuale";
+import { eModoVero, impostaModo, prefisso, scritturaAttiva, tokenTelegramDi } from "./modo";
 import { nuovaPassword } from "./password";
+import { leggiComando, testoIstruzioni } from "./correggi";
+import { PASSI_CORREGGI } from "./passi-correggi";
 import { PASSI_IMPORTA } from "./passi-importazione";
 import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
 import { testoEsitoPubblica } from "./pubblicazione";
 import { idCopiaSicuro, scriviEsitoSuCopia } from "./scrittura";
 import { GIOCATORI, giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
-import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback } from "./telegram";
+import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback, TUTTI_GLI_ADMIN } from "./telegram";
 import type { Env } from "./index";
 
 const CHIAVE_VISTI = "update_visti";
@@ -33,11 +36,11 @@ const CHIAVE_TOKEN_SCRITTURA = "token_google_scrittura";
 const CHIAVE_CODA = "coda";
 const GIORNI_SEGNALIBRI = 7;
 const TESTO_RICONTROLLO = "🔁 *Ricontrollo giornata precedente*";
-const TESTO_PROMEMORIA_SALTATO = `${PREFISSO_PROVA}Promemoria schedine saltato: il bot era in ritardo di oltre 25 minuti sull'orario previsto.`;
+const testoPromemoriaSaltato = (): string => `${prefisso()}Promemoria schedine saltato: il bot era in ritardo di oltre 25 minuti sull'orario previsto.`;
 
 export const TESTO_NON_DISPONIBILE = "Non ancora disponibile sul bot di prova";
 /** Comandi del bot vero non ancora portati: si risponde, non si ignora. */
-const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/archiviastagione"]);
+const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/archiviastagione"]);
 
 interface Update {
   update_id?: unknown;
@@ -72,6 +75,11 @@ export class BotDO extends DurableObject<Env> {
   private tokenInMemoria: TokenGoogle | null = null;
   private tokenScritturaInMemoria: TokenGoogle | null = null;
 
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    impostaModo(env, leggiAdminIds(env.ADMIN_ID, env.ADMIN_IDS));
+  }
+
   /** Mette `lavoro` in fila; non fallisce mai (l'errore si scrive nel log), cosi' la catena non si blocca. */
   private inSerie(lavoro: () => Promise<void>): Promise<void> {
     const p = this.catena.then(async () => {
@@ -100,7 +108,7 @@ export class BotDO extends DurableObject<Env> {
         return coda.filter((v) => !eScaduta(v, orarioMs));
       });
       for (const v of scartate) {
-        await this.avvisa(v, v.argomenti.programmato === true ? TESTO_PROMEMORIA_SALTATO : "Richiesta scaduta, riprova");
+        await this.avvisa(v, v.argomenti.programmato === true ? testoPromemoriaSaltato() : "Richiesta scaduta, riprova");
         await this.pulisci(v);
       }
       const dati = await this.ctx.storage.list<{ salvato?: number }>({ prefix: "dati:" });
@@ -129,7 +137,8 @@ export class BotDO extends DurableObject<Env> {
       return;
     }
     // `giro` stringa: non collide mai con gli update_id (numeri) dei giri manuali; gli slot dei lavori sono tutti diversi.
-    const base = { chat, giro: `auto-${l.data}-${l.slot}`, automatico: true };
+    // Dopo il passaggio gli avvisi automatici vanno a tutti gli admin (come avvisa_admin del bot Python); in prova solo all'owner.
+    const base = { chat: eModoVero() ? TUTTI_GLI_ADMIN : chat, giro: `auto-${l.data}-${l.slot}`, automatico: true };
     switch (l.lavoro) {
       case "confronto": await this.avviaCatena("giornata", { ...base, catena: "giornata" }); break;
       case "promemoria": await this.avviaCatena("programma", { ...base, catena: "programma" }); break;
@@ -137,15 +146,15 @@ export class BotDO extends DurableObject<Env> {
       case "riepilogo": await this.avviaCatena("token", { ...base, catena: "riepilogo" }); break;
       case "backup": await this.avviaCatena("token", { ...base, catena: "backup" }); break;
       // Solo sulla COPIA: senza SPREADSHEET_ID_COPIA il giro automatico non parte (e non dice niente: ogni 10 minuti sarebbe rumore).
-      case "importa": if (this.env.SPREADSHEET_ID_COPIA?.trim()) await this.avviaCatena("token-scrittura", { ...base, catena: "importa" }); break;
+      case "importa": if (scritturaAttiva(this.env)) await this.avviaCatena("token-scrittura", { ...base, catena: "importa" }); break;
       // Senza KV di prova configurato non c'e' niente da pubblicare: si salta in silenzio (R37: mai un errore per questo).
-      case "pubblica": if (this.env.KV_PROVA) await this.avviaCatena("token", { ...base, catena: "pubblica" }); break;
+      case "pubblica": if (this.env.KV_BOT) await this.avviaCatena("token", { ...base, catena: "pubblica" }); break;
     }
   }
 
   private async avvisa(voce: Voce, testo: string): Promise<void> {
     const { chat } = voce.argomenti as { chat?: number };
-    const token = this.env.TELEGRAM_TOKEN_PROVA;
+    const token = tokenTelegramDi(this.env);
     if (!token || typeof chat !== "number") return;
     try {
       await inviaMessaggio(token, chat, testo, fetchDelMomento);
@@ -174,9 +183,9 @@ export class BotDO extends DurableObject<Env> {
     if (typeof u.update_id !== "number") return;
     // Solo gli admin (l'owner piu' ADMIN_IDS): gli altri si ignorano in silenzio, senza nemmeno scrivere in storage.
     if (!this.eAdmin(u.message?.from?.id ?? u.callback_query?.from?.id)) return;
-    const token = this.env.TELEGRAM_TOKEN_PROVA;
+    const token = tokenTelegramDi(this.env);
     if (!token) {
-      console.error("BotDO: TELEGRAM_TOKEN_PROVA mancante");
+      console.error("BotDO: token Telegram mancante");
       return;
     }
     // Finestra degli ultimi id visti: scarta un id gia' visto, o piu' vecchio del minimo a finestra piena. Un id fuori ordine passa.
@@ -209,7 +218,7 @@ export class BotDO extends DurableObject<Env> {
     else if (comando === "/riepilogo") await this.avviaCatena("token", { chat, giro, catena: "riepilogo", forza: true });
     else if (comando === "/backup") await this.avviaCatena("token", { chat, giro, catena: "backup" });
     else if (comando === "/pubblica") {
-      if (!this.env.KV_PROVA) await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}KV di prova non configurato: niente da pubblicare.`, fetchDelMomento);
+      if (!this.env.KV_BOT) await inviaMessaggioSenzaFormato(token, chat, `${prefisso()}KV di prova non configurato: niente da pubblicare.`, fetchDelMomento);
       else await this.avviaCatena("token", { chat, giro, catena: "pubblica", forza: true, manuale: true });
     }
     else if (comando === "/password") await this.passwordGiocatore(token, chat, argomento);
@@ -234,10 +243,15 @@ export class BotDO extends DurableObject<Env> {
       const g = /^[Gg](\d{1,2})$/.exec(argomento ?? "")?.[1];
       const n = Number(g);
       if (!(g && n >= 1 && n <= 38)) {
-        await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}Uso: /importa G11 (scrive sulla copia del foglio le schedine del sito di una giornata gia' chiusa)`, fetchDelMomento);
-      } else if (!this.env.SPREADSHEET_ID_COPIA?.trim()) {
-        await inviaMessaggioSenzaFormato(token, chat, `${PREFISSO_PROVA}Copia del foglio non configurata: niente da importare.`, fetchDelMomento);
+        await inviaMessaggioSenzaFormato(token, chat, `${prefisso()}Uso: /importa G11 (scrive sulla copia del foglio le schedine del sito di una giornata gia' chiusa)`, fetchDelMomento);
+      } else if (!scritturaAttiva(this.env)) {
+        await inviaMessaggioSenzaFormato(token, chat, `${prefisso()}Copia del foglio non configurata: niente da importare.`, fetchDelMomento);
       } else await this.avviaCatena("token-scrittura", { chat, giro, catena: "importa", giornata: n, forza: true });
+    } else if (comando === "/correggi") {
+      const c = leggiComando(testo.split(/\s+/).slice(1));
+      if (c.tipo === "istruzioni") await inviaMessaggioSenzaFormato(token, chat, `${prefisso()}${testoIstruzioni()}`, fetchDelMomento);
+      else if (!scritturaAttiva(this.env)) await inviaMessaggioSenzaFormato(token, chat, `${prefisso()}Copia del foglio non configurata: niente da correggere.`, fetchDelMomento);
+      else await this.avviaCatena("token-scrittura", { chat, giro, catena: "correggi", giocatore: c.nome, giornata: c.giornata, args: c.args, utente, nome: nomeAttore({ id: utente, first_name: m.from?.first_name, last_name: m.from?.last_name }) });
     } else if (NON_PORTATI.has(comando)) await inviaMessaggio(token, chat, `${TESTO_NON_DISPONIBILE}: usa il bot vero.`, fetchDelMomento);
     // Comandi sconosciuti: ignorati, come fa il bot vero.
   }
@@ -248,7 +262,7 @@ export class BotDO extends DurableObject<Env> {
    */
   private async passwordGiocatore(token: string, chat: number, argomento: string | undefined): Promise<void> {
     const nome = (argomento ?? "").trim().toLowerCase();
-    const invia = (t: string) => inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + t, fetchDelMomento);
+    const invia = (t: string) => inviaMessaggioSenzaFormato(token, chat, prefisso() + t, fetchDelMomento);
     if (!(GIOCATORI as readonly string[]).includes(nome)) {
       await invia(`Uso: /password NOME\nGiocatori: ${GIOCATORI.map((g) => g.toUpperCase()).join(", ")}`);
       return;
@@ -256,7 +270,7 @@ export class BotDO extends DurableObject<Env> {
     let password: string;
     try {
       const nuova = await nuovaPassword(Date.now());
-      await (await kvDiProvaSicuro(this.env.KV_PROVA)).put(`password_${nome.toUpperCase()}`, nuova.corpo);
+      await (await kvDiProvaSicuro(this.env.KV_BOT)).put(`password_${nome.toUpperCase()}`, nuova.corpo);
       password = nuova.password;
     } catch (e) {
       console.error("BotDO: password di", nome.toUpperCase(), "non salvata:", e instanceof Error ? e.message : "errore");
@@ -268,10 +282,10 @@ export class BotDO extends DurableObject<Env> {
 
   /** /admin: link personale alla pagina admin del sito (12 ore). In KV solo l'impronta del codice; il codice esce solo in questa risposta. */
   private async paginaAdmin(token: string, chat: number, da: { id: number; first_name?: string; last_name?: string }): Promise<void> {
-    const invia = (t: string) => inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + t, fetchDelMomento);
+    const invia = (t: string) => inviaMessaggioSenzaFormato(token, chat, prefisso() + t, fetchDelMomento);
     let codice: string;
     try {
-      codice = await creaSessioneAdmin(await kvDiProvaSicuro(this.env.KV_PROVA), { id: da.id, nome: nomeAttore(da) }, Date.now());
+      codice = await creaSessioneAdmin(await kvDiProvaSicuro(this.env.KV_BOT), { id: da.id, nome: nomeAttore(da) }, Date.now());
     } catch (e) {
       console.error("BotDO: sessione admin non creata:", e instanceof Error ? e.message : "errore");
       await invia("❌ Non riesco a preparare il link sul KV di prova, riprova fra poco.");
@@ -289,7 +303,11 @@ export class BotDO extends DurableObject<Env> {
   async richiestaAdmin(percorso: "chi-sono" | "correggi", autorizzazione: string | null, corpo: string): Promise<RispostaAdmin> {
     try {
       return await gestisciRichiestaAdmin(percorso, autorizzazione, corpo, {
-        kv: await kvDiProvaSicuro(this.env.KV_PROVA), eAdmin: (id) => this.eAdmin(id), freno: this.frenoCodici, adessoMs: Date.now(), giocatori: GIOCATORI,
+        kv: await kvDiProvaSicuro(this.env.KV_BOT), eAdmin: (id) => this.eAdmin(id), freno: this.frenoCodici, adessoMs: Date.now(), giocatori: GIOCATORI,
+        avviaCorrezione: async (sessione, c) => {
+          if (!scritturaAttiva(this.env)) throw new Error("copia del foglio non configurata");
+          await this.avviaCatena("token-scrittura", { chat: sessione.id, giro: `sito-${Date.now()}`, catena: "correggi", giocatore: c.giocatore, giornata: c.giornata, args: c.argomenti, utente: sessione.id, nome: sessione.nome });
+        },
       });
     } catch (e) {
       console.error("BotDO: richiesta admin non verificabile:", e instanceof Error ? e.message : "errore");
@@ -367,7 +385,7 @@ export class BotDO extends DurableObject<Env> {
     if (catenaDi(voce.argomenti) === "pubblica" && voce.argomenti.manuale !== true) {
       // Giro automatico: un blip isolato non merita un messaggio, il quarto di fila si'.
       const f = await contaFallimento(this.contesto(), messaggio);
-      if (f.avvisa) await this.avvisa(voce, PREFISSO_PROVA + f.testo);
+      if (f.avvisa) await this.avvisa(voce, prefisso() + f.testo);
       return;
     }
     await this.avvisa(voce, testoErrore(catenaDi(voce.argomenti), messaggio, { giornata, automatico }));
@@ -429,11 +447,17 @@ export class BotDO extends DurableObject<Env> {
         // Football-Data non risponde: si salta il giro e si avvisa l'owner (mai calcolare una giornata a caso).
         const n = await giornataCorrente(this.env.FOOTBALL_DATA_KEY, fetchDelMomento);
         if (n === null) throw new Error("giornata corrente non disponibile (Football-Data)");
+        // Dopo il passaggio il giro SCRIVE sul foglio vero (come esegui_calcolo_risultati) per N e N-1: niente confronto, la verifica rilegge.
+        if (eModoVero()) {
+          await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n}`, catena: "ombra", giornata: n, automatico: true });
+          if (n > 1) await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n - 1}`, catena: "ombra", giornata: n - 1, automatico: true, precedente: true });
+          return;
+        }
         // N e N-1 sono due catene indipendenti (come nel bot Python): se N fallisce, N-1 gira lo stesso.
         await this.avviaCatena("token", { chat, giro: `${giro}-${n}`, catena: "confronto", giornata: n, automatico: true });
         if (n > 1) await this.avviaCatena("token", { chat, giro: `${giro}-${n - 1}`, catena: "confronto", giornata: n - 1, automatico: true, precedente: true });
         // Scrittura in ombra solo se c'e' una copia configurata (idCopiaSicuro nei passi rifiuta comunque l'ID del foglio vero).
-        if (this.env.SPREADSHEET_ID_COPIA?.trim()) {
+        if (scritturaAttiva(this.env)) {
           await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n}`, catena: "ombra", giornata: n, automatico: true });
         }
         return;
@@ -478,14 +502,14 @@ export class BotDO extends DurableObject<Env> {
         const esito = await this.ctx.storage.get<Omit<EsitoCalcolo, "stili">>(`dati:${giro}:esito`);
         if (!dati || !esito) throw new Error("dati del calcolo assenti");
         await this.pulisci(voce);
-        const token = this.env.TELEGRAM_TOKEN_PROVA;
-        if (!token) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
+        const token = tokenTelegramDi(this.env);
+        if (!token) throw new Error("token Telegram mancante");
         const diff = confrontaConFoglio(esito, dati.giocate, dati.classifica);
         const { automatico, precedente } = voce.argomenti as { automatico?: boolean; precedente?: boolean };
         if (!automatico) {
           // Il giro manuale manda sempre tutto; nel bot vero non tocca l'impronta (solo l'auto update la usa).
-          await inviaMessaggio(token, chat, `[PROVA] ${esito.report}`, fetchDelMomento);
-          await inviaMessaggio(token, chat, `[PROVA] ${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `${prefisso()}${esito.report}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `${prefisso()}${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
           return;
         }
         // Giro automatico: come task_aggiornamento_automatico, ma l'impronta e' per giornata (N e N-1 sono due giri separati).
@@ -493,8 +517,8 @@ export class BotDO extends DurableObject<Env> {
         const chiave = `impronta:${dati.giornata}`;
         if (impronta !== (await this.ctx.storage.get<string>(chiave)) || diff.length) {
           const testo = precedente ? `${TESTO_RICONTROLLO}\n${esito.report}` : `⏰ **AUTO UPDATE (G.${dati.giornata})**\n\n${esito.report}`;
-          await inviaMessaggio(token, chat, `[PROVA] ${testo}`, fetchDelMomento);
-          await inviaMessaggio(token, chat, `[PROVA] ${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `${prefisso()}${testo}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `${prefisso()}${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
           await this.ctx.storage.put(chiave, impronta); // dopo l'invio, come il Python: se l'invio fallisce si riprova al giro dopo
         }
         return;
@@ -519,16 +543,16 @@ export class BotDO extends DurableObject<Env> {
         const esito = await this.ctx.storage.get<Omit<EsitoCalcolo, "stili">>(`dati:${giro}:esito`);
         if (!dati || !esito) throw new Error("dati della scrittura in ombra assenti");
         await this.pulisci(voce);
-        const token = this.env.TELEGRAM_TOKEN_PROVA;
-        if (!token) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
+        const token = tokenTelegramDi(this.env);
+        if (!token) throw new Error("token Telegram mancante");
         // Rilegge la COPIA (non il foglio vero) e confronta quello che c'e' scritto con quello calcolato: prova che la scrittura e' arrivata uguale.
         const copia = await leggiFogliCalcoloConToken(idCopiaSicuro(this.env), (await this.tokenValido(adesso)).valore, fetchDelMomento);
         const giocateCopia = (copia.righeGiocate ?? []).flatMap((r, i) => (r.length && rigaEDellaGiornata(r[0], dati.giornata) ? [[i, r] as const] : []));
         const diff = confrontaConFoglio(esito, giocateCopia, copia.righeClassifica);
-        const { automatico, risultato } = voce.argomenti as { automatico?: boolean; risultato?: RisultatoManuale };
+        const { automatico, risultato, precedente } = voce.argomenti as { automatico?: boolean; risultato?: RisultatoManuale; precedente?: boolean };
         // Risultato a mano: il report del ricalcolo va a chi l'ha inserito, sempre (come `report` di applica_risultato_manuale).
         if (risultato) {
-          await inviaMessaggio(token, chat, `[PROVA] ${esito.report}`, fetchDelMomento);
+          await inviaMessaggio(token, chat, `${prefisso()}${esito.report}`, fetchDelMomento);
           // Gli altri admin vedono chi ha toccato i punteggi (R18). Non solleva mai.
           const { utente, nome } = voce.argomenti as { utente?: number; nome?: string };
           if (typeof utente === "number") {
@@ -541,8 +565,17 @@ export class BotDO extends DurableObject<Env> {
         const chiave = `impronta-ombra:${dati.giornata}`;
         // Giro automatico: si scrive a ogni giro, ma si avvisa solo se qualcosa e' cambiato o la rilettura non torna.
         if (automatico && impronta === (await this.ctx.storage.get<string>(chiave)) && !diff.length) return;
+        if (eModoVero()) {
+          // Come task_aggiornamento_automatico: il report (e il ricontrollo della precedente) a tutti gli admin, solo se e' cambiato.
+          // Con un risultato a mano il report e' gia' partito sopra, a chi l'ha inserito.
+          const a = risultato ? chat : TUTTI_GLI_ADMIN;
+          if (!risultato) await inviaMessaggio(token, a, precedente ? `${TESTO_RICONTROLLO}\n${esito.report}` : `⏰ **AUTO UPDATE (G.${dati.giornata})**\n\n${esito.report}`, fetchDelMomento);
+          if (diff.length) await inviaMessaggio(token, a, `⚠️ ${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+          await this.ctx.storage.put(chiave, impronta);
+          return;
+        }
         const riga = `${esito.celle.length / 2} righe di Giocate, ${esito.classifica?.length ?? 0} di Classifica, ${esito.cassaNuove.length} nuove di Cassa`;
-        await inviaMessaggio(token, chat, `[PROVA] ✍️ Scrittura in ombra G.${dati.giornata} sulla COPIA del foglio: ${riga}.\n${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
+        await inviaMessaggio(token, chat, `${prefisso()}✍️ Scrittura in ombra G.${dati.giornata} sulla COPIA del foglio: ${riga}.\n${testoConfronto(dati.giornata, diff)}`, fetchDelMomento);
         await this.ctx.storage.put(chiave, impronta);
         return;
       }
@@ -550,8 +583,8 @@ export class BotDO extends DurableObject<Env> {
         const dati = await this.ctx.storage.get<{ giornata: number | null; presenti: string[] }>(`dati:${giro}`);
         if (!dati) throw new Error("dati della lettura assenti");
         await this.ctx.storage.delete(`dati:${giro}`);
-        const token = this.env.TELEGRAM_TOKEN_PROVA;
-        if (!token) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
+        const token = tokenTelegramDi(this.env);
+        if (!token) throw new Error("token Telegram mancante");
         const testo = dati.giornata === null ? TESTO_FOOTBALL_NON_RAGGIUNGIBILE : testoStatus(dati.giornata, dati.presenti);
         await inviaMessaggio(token, chat, testo, fetchDelMomento);
         return;
@@ -559,6 +592,8 @@ export class BotDO extends DurableObject<Env> {
       case "importa-scelta": case "importa-stato": case "importa-sito": case "importa-scrivi":
       case "importa-confronta": case "importa-chiudi": case "importa-invio":
         await PASSI_IMPORTA[voce.passo](this.contesto(), voce.argomenti); return;
+      case "correggi-scelta": case "correggi-leggi": case "correggi-applica": case "correggi-salva": case "correggi-invio":
+        await PASSI_CORREGGI[voce.passo](this.contesto(), voce.argomenti); return;
       case "manuale-salva": await manualeSalva(this.contesto(), voce.argomenti); return;
       case "pubblica-partite": await pubblicaPartite(this.contesto(), voce.argomenti); return;
       case "pubblica-leggi": await pubblicaLeggi(this.contesto(), voce.argomenti); return;
@@ -567,8 +602,8 @@ export class BotDO extends DurableObject<Env> {
         await pubblicaScrivi(this.contesto(), voce.argomenti);
         if (voce.argomenti.manuale !== true) return;
         const esito = await ultimoEsitoPubblicazione(this.ctx, giro);
-        const t = this.env.TELEGRAM_TOKEN_PROVA;
-        if (esito && t) await inviaMessaggioSenzaFormato(t, chat, PREFISSO_PROVA + testoEsitoPubblica(esito), fetchDelMomento);
+        const t = tokenTelegramDi(this.env);
+        if (esito && t) await inviaMessaggioSenzaFormato(t, chat, prefisso() + testoEsitoPubblica(esito), fetchDelMomento);
         return;
       }
       default:

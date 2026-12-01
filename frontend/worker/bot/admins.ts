@@ -1,5 +1,6 @@
 import { escapeMarkdown } from "../calcolo";
 import { inviaMessaggio } from "./telegram";
+import { prefisso } from "./modo";
 
 const fetchDelMomento: typeof fetch = (input, init) => fetch(input, init);
 
@@ -40,7 +41,7 @@ export async function avvisaAdmin(token: string, admin: readonly number[], testo
 export async function tracciaAzione(token: string, admin: readonly number[], attore: { id: number; nome: string }, testo: string): Promise<number> {
   try {
     console.log(`AZIONE ADMIN — ${attore.nome} (id ${attore.id}): ${testo}`);
-    return await avvisaAdmin(token, admin, `[PROVA] 👤 *${escapeMarkdown(attore.nome)}* ${testo}`, { escludi: attore.id });
+    return await avvisaAdmin(token, admin, `${prefisso()}👤 *${escapeMarkdown(attore.nome)}* ${testo}`, { escludi: attore.id });
   } catch {
     console.error("Tracciabilita' non riuscita (l'operazione era andata a buon fine)");
     return 0;

@@ -1,6 +1,6 @@
 // Passi dei lavori programmati (promemoria, anomalie, riepilogo, backup), di /schedine e della conversazione.
 // Ogni passo fa UN solo lavoro di I/O (10 ms di CPU sul piano gratuito) e lascia i dati al passo dopo in `dati:<giro>`.
-// Mai scritture su Sheets o KV, mai Gemini: tutti i messaggi vanno alla chat dell'owner e cominciano con "[PROVA] ".
+// Mai Gemini: in prova i messaggi vanno alla chat dell'owner e cominciano con "[PROVA] " (modo.ts).
 import { escapeMarkdown, rigaEDellaGiornata, type Cella } from "../calcolo";
 import { leggiAmbiente } from "../sheets";
 import { rilevaAnomalie, type PartitaAnomalie } from "./anomalie";
@@ -14,8 +14,8 @@ import { decidiRiepilogo } from "./riepilogo";
 import { leggiConsegneConOrari, testoSchedine } from "./schedine";
 import { inviaDocumento, inviaMessaggio, inviaMessaggioSenzaFormato, modificaMessaggio } from "./telegram";
 import type { Env } from "./index";
+import { prefisso, tokenTelegramDi } from "./modo";
 
-export const PREFISSO_PROVA = "[PROVA] ";
 const CHIAVE_ANOMALIE = "ultime_anomalie_segnalate";
 const CHIAVE_RIEPILOGO = "ultimo_riepilogo";
 
@@ -36,8 +36,8 @@ type Argomenti = Record<string, unknown>;
 const fetchDelMomento: typeof fetch = (input, init) => fetch(input, init);
 
 function tokenTelegram(c: Contesto): string {
-  const t = c.env.TELEGRAM_TOKEN_PROVA;
-  if (!t) throw new Error("TELEGRAM_TOKEN_PROVA mancante");
+  const t = tokenTelegramDi(c.env);
+  if (!t) throw new Error("token Telegram mancante");
   return t;
 }
 const nonVuoto = (r: Cella[]): boolean => r.length > 0;
@@ -91,8 +91,8 @@ const promemoriaInvio = async (c: Contesto, a: Argomenti) => {
   const t = testiPromemoria(d.giornata, d.righe, d.consegne);
   const token = tokenTelegram(c);
   const chat = a.chat as number;
-  await inviaMessaggio(token, chat, PREFISSO_PROVA + t.messaggio, fetchDelMomento);
-  if (t.sollecito) await inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + t.sollecito, fetchDelMomento);
+  await inviaMessaggio(token, chat, prefisso() + t.messaggio, fetchDelMomento);
+  if (t.sollecito) await inviaMessaggioSenzaFormato(token, chat, prefisso() + t.sollecito, fetchDelMomento);
 };
 
 // --- Anomalie ---
@@ -118,7 +118,7 @@ const anomalieInvio = async (c: Contesto, a: Argomenti) => {
   const segnalate = (await c.storage.get<string[]>(CHIAVE_ANOMALIE)) ?? [];
   const e = rilevaAnomalie(d.giornata, d.partite, d.righe, c.adesso, segnalate);
   if (e.messaggio === null) return;
-  await inviaMessaggio(tokenTelegram(c), a.chat as number, PREFISSO_PROVA + e.messaggio, fetchDelMomento);
+  await inviaMessaggio(tokenTelegram(c), a.chat as number, prefisso() + e.messaggio, fetchDelMomento);
   await c.storage.put(CHIAVE_ANOMALIE, e.insieme); // dopo l'invio: se questo fallisce l'avviso si ripete al giro dopo
 };
 
@@ -141,10 +141,10 @@ const riepilogoInvio = async (c: Contesto, a: Argomenti) => {
   const token = tokenTelegram(c);
   const chat = a.chat as number;
   if (e.invia) {
-    await inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + e.testo, fetchDelMomento);
+    await inviaMessaggioSenzaFormato(token, chat, prefisso() + e.testo, fetchDelMomento);
     await c.storage.put(CHIAVE_RIEPILOGO, d.giornata);
   } else if (a.automatico !== true && e.messaggio) {
-    await inviaMessaggioSenzaFormato(token, chat, PREFISSO_PROVA + e.messaggio, fetchDelMomento); // il job schedulato tace
+    await inviaMessaggioSenzaFormato(token, chat, prefisso() + e.messaggio, fetchDelMomento); // il job schedulato tace
   }
 };
 
@@ -159,7 +159,7 @@ const backupInvio = async (c: Contesto, a: Argomenti) => {
   const { salvato: _salvato, ...fogli } = await datiDi<FogliBackup & { salvato: number }>(c, a.giro);
   await c.storage.delete(`dati:${a.giro}`);
   const b = costruisciBackup(fogli, c.adesso);
-  await inviaDocumento(tokenTelegram(c), a.chat as number, b.nomeFile, b.contenuto, PREFISSO_PROVA + b.didascalia, fetchDelMomento);
+  await inviaDocumento(tokenTelegram(c), a.chat as number, b.nomeFile, b.contenuto, prefisso() + b.didascalia, fetchDelMomento);
 };
 
 // --- /schedine ---
@@ -167,7 +167,7 @@ const backupInvio = async (c: Contesto, a: Argomenti) => {
 const schedine = async (c: Contesto, a: Argomenti) => {
   const giornata = typeof a.giornata === "number" ? a.giornata : await giornataOErrore(c);
   const esito = await leggiConsegneConOrari(c.env.SITO, giornata);
-  await inviaMessaggioSenzaFormato(tokenTelegram(c), a.chat as number, PREFISSO_PROVA + testoSchedine(giornata, esito), fetchDelMomento);
+  await inviaMessaggioSenzaFormato(tokenTelegram(c), a.chat as number, prefisso() + testoSchedine(giornata, esito), fetchDelMomento);
 };
 
 // --- Conversazione ---
@@ -229,15 +229,15 @@ export async function eseguiPassoLavoro(c: Contesto, passo: NomePasso, argomenti
 /** Testo d'errore per l'owner, per catena. `escapeMarkdown` sul messaggio: viene da fuori (R14). */
 export function testoErrore(catena: string, messaggio: string, extra: { giornata?: number; automatico?: boolean }): string {
   const m = escapeMarkdown(messaggio);
-  if (catena === "backup") return `${PREFISSO_PROVA}⚠️ Backup fallito: ${m}`;
+  if (catena === "backup") return `${prefisso()}⚠️ Backup fallito: ${m}`;
   const cosa: Record<string, string> = {
     giornata: "aggiornamento automatico (giornata corrente)",
     confronto: `${extra.automatico ? "aggiornamento automatico" : "confronto"} della Giornata ${extra.giornata}`,
     status: "controllo dello status", programma: "controllo del promemoria", promemoria: "promemoria delle schedine",
     anomalie: "controllo delle anomalie", riepilogo: "riepilogo", schedine: "comando /schedine",
     partite: "passo della conversazione (conversazione annullata, scrivi /start)",
-    pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito", manuale: "inserimento del risultato a mano",
+    pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito", manuale: "inserimento del risultato a mano", correggi: "correzione della schedina",
   };
   const vecchie = catena === "status" || catena === "confronto" || catena === "giornata";
-  return `${extra.automatico || !vecchie ? PREFISSO_PROVA : ""}❌ Errore durante il ${cosa[catena] ?? catena}: ${m}`;
+  return `${extra.automatico || !vecchie ? prefisso() : ""}❌ Errore durante il ${cosa[catena] ?? catena}: ${m}`;
 }

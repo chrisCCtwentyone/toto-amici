@@ -88,7 +88,7 @@ export async function sessioneAdmin(
 }
 
 const TESTO_LINK_NON_VALIDO = "Link non valido o scaduto: scrivi /admin al bot per averne uno nuovo.";
-export const TESTO_CORREGGI_NON_DISPONIBILE = "La correzione dal sito non e' ancora disponibile sul bot di prova: usa /correggi dal bot vero.";
+export const TESTO_CORREGGI_PRESA_IN_CARICO = "Correzione presa in carico: l'esito ti arriva su Telegram (sul sito entro qualche minuto).";
 
 /** Stessa validazione di correzione_dal_sito: giocatore noto, giornata 1..38, da 1 a 4 argomenti di testo (max 30 caratteri, non vuoti). */
 export function correzioneValida(dati: unknown, giocatori: readonly string[]): boolean {
@@ -108,6 +108,8 @@ export interface DipendenzeAdmin {
   freno: FrenoCodici;
   adessoMs: number;
   giocatori: readonly string[];
+  /** Avvia la stessa catena di /correggi (R8: la logica e' una sola, quella del bot). L'esito arriva su Telegram alla sessione. */
+  avviaCorrezione: (sessione: Sessione, c: { giocatore: string; giornata: number; argomenti: string[] }) => Promise<void>;
 }
 
 /** /admin/chi-sono e /admin/correggi: stessi stati HTTP del bot Python (429 troppi codici, 401 link, 400 correzione, 503 KV). */
@@ -130,6 +132,11 @@ export async function gestisciRichiestaAdmin(
     dati = null;
   }
   if (!correzioneValida(dati, d.giocatori)) return { stato: 400, corpo: { errore: "Correzione non valida." } };
-  // Blocco 5: qui il bot nuovo applichera' la correzione con lo stesso codice di /correggi.
-  return { stato: 501, corpo: { errore: TESTO_CORREGGI_NON_DISPONIBILE } };
+  const { giocatore, giornata, argomenti } = dati as { giocatore: string; giornata: number; argomenti: string[] };
+  try {
+    await d.avviaCorrezione(sessione, { giocatore: giocatore.trim().toUpperCase(), giornata, argomenti });
+  } catch {
+    return { stato: 500, corpo: { errore: "Correzione non riuscita: riprova fra poco." } };
+  }
+  return { stato: 200, corpo: { corretta: true, messaggi: [TESTO_CORREGGI_PRESA_IN_CARICO], consegna: null } };
 }

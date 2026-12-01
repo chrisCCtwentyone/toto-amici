@@ -23,7 +23,7 @@ const kvFinto = (iniziale: Record<string, string> = {}): KVMinimo & { dati: Map<
   return { dati, get: async (k) => dati.get(k) ?? null, put: async (k, v) => void dati.set(k, v) };
 };
 const contesto = (storage: ReturnType<typeof storageFinto>, kv: KVMinimo | undefined, adesso: number): Contesto =>
-  ({ env: { KV_PROVA: kv } as never, storage: storage as never, adesso, token: async () => { throw new Error("no"); }, accoda: async () => undefined });
+  ({ env: { KV_BOT: kv } as never, storage: storage as never, adesso, token: async () => { throw new Error("no"); }, accoda: async () => undefined });
 
 const g = golden("stagione-5");
 const adesso = new Date(g.input.adesso).getTime();

@@ -7,6 +7,7 @@
 // sul foglio vero: anche se la guardia sbagliasse, Google rifiuterebbe.
 import type { Cella, EsitoCalcolo } from "../calcolo";
 import { richiediConRetry } from "../sheets";
+import { modoVero } from "./modo";
 
 const URL_FOGLI = "https://sheets.googleapis.com/v4/spreadsheets";
 type Fetch = typeof fetch;
@@ -15,7 +16,13 @@ type Fetch = typeof fetch;
 export type IdCopia = string & { readonly __copia: true };
 
 /** L'ID della copia, o un errore se manca o se e' (anche solo spazi a parte) quello del foglio vero. */
-export function idCopiaSicuro(env: { SPREADSHEET_ID?: string; SPREADSHEET_ID_COPIA?: string }): IdCopia {
+export function idCopiaSicuro(env: { MODO_VERO?: string; SPREADSHEET_ID?: string; SPREADSHEET_ID_COPIA?: string }): IdCopia {
+  if (modoVero(env)) {
+    // Dopo il passaggio (wrangler.bot.vero.jsonc) si scrive sul foglio vero: e' il bot che sostituisce quello di Render.
+    const vero = env.SPREADSHEET_ID?.trim();
+    if (!vero) throw new Error("SPREADSHEET_ID mancante: scrittura rifiutata");
+    return vero as IdCopia;
+  }
   const copia = env.SPREADSHEET_ID_COPIA?.trim();
   if (!copia) throw new Error("SPREADSHEET_ID_COPIA mancante: scrittura in ombra non eseguita");
   const vero = env.SPREADSHEET_ID?.trim();
@@ -35,6 +42,11 @@ async function invia(cosa: string, id: IdCopia, percorso: string, metodo: "POST"
 /** Importazione schedine del sito: UN solo append su Giocate (come scrivi_su_sheets_con_regole), USER_ENTERED. */
 export async function appendGiocateSuCopia(id: IdCopia, righe: Cella[][], token: string, fetchFn: Fetch): Promise<void> {
   await invia("Scrittura schedine", id, `/values/${encodeURIComponent("Giocate!A:I")}:append?valueInputOption=USER_ENTERED`, "POST", { values: righe }, token, fetchFn);
+}
+
+/** /correggi NOME N quota X su una schedina gia' nel foglio: SOLO la cella F della riga (come il Python), USER_ENTERED. */
+export async function scriviQuotaSuCopia(id: IdCopia, numeroRiga: number, quota: string, token: string, fetchFn: Fetch): Promise<void> {
+  await invia("Scrittura quota", id, `/values/${encodeURIComponent(`Giocate!F${numeroRiga}`)}?valueInputOption=USER_ENTERED`, "PUT", { values: [[quota]] }, token, fetchFn);
 }
 
 /** Foglio Stato riscritto in A1, RAW come scrivi_stato. */

@@ -206,7 +206,7 @@ describe("webhook nel DO", () => {
 
   it("un comando non portato risponde, un testo qualsiasi no", async () => {
     const { bot } = nuovoBot();
-    await invia(bot, messaggio(1, "/correggi G3"));
+    await invia(bot, messaggio(1, "/setkey abc"));
     await invia(bot, messaggio(2, "ciao"));
     expect(telegram()).toHaveLength(1);
     expect((telegram()[0]!.corpo as { text: string }).text).toContain(TESTO_NON_DISPONIBILE);

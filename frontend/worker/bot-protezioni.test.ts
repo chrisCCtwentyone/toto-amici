@@ -27,12 +27,12 @@ describe("configurazione wrangler.bot.jsonc", () => {
     expect(conf.name).toBe("toto-amici-bot-cf");
     expect(conf.name).not.toBe(leggiJsonc("wrangler.jsonc").name);
   });
-  it("niente assets; KV solo il namespace di PROVA (binding KV_PROVA), mai quello vero del sito", () => {
+  it("niente assets; KV solo il namespace di PROVA (binding KV_BOT), mai quello vero del sito", () => {
     expect(conf.assets).toBeUndefined();
     const kv = (conf.kv_namespaces ?? []) as { binding: string; id: string }[];
     expect(kv.length).toBeLessThanOrEqual(1);
     for (const k of kv) {
-      expect(k.binding).toBe("KV_PROVA");
+      expect(k.binding).toBe("KV_BOT");
       expect(k.id).not.toBe(ID_KV_VERO);
       expect(k.id).not.toBe(leggiJsonc("wrangler.jsonc").kv_namespaces?.[0]?.id);
     }
@@ -40,6 +40,22 @@ describe("configurazione wrangler.bot.jsonc", () => {
   it("DO SQLite BotDO e service binding SITO verso toto-amici", () => {
     expect(conf.migrations[0].new_sqlite_classes).toEqual(["BotDO"]);
     expect(conf.services).toEqual([{ binding: "SITO", service: "toto-amici" }]);
+  });
+});
+
+describe("configurazione del passaggio wrangler.bot.vero.jsonc", () => {
+  const vero = leggiJsonc("wrangler.bot.vero.jsonc");
+  const prova = leggiJsonc("wrangler.bot.jsonc");
+  it("e' lo stesso Worker e lo stesso DO, con il modo vero e il KV vero del sito", () => {
+    expect(vero.name).toBe(prova.name);
+    expect(vero.migrations).toEqual(prova.migrations);
+    expect(vero.durable_objects).toEqual(prova.durable_objects);
+    expect(vero.vars).toEqual({ MODO_VERO: "si" });
+    expect(vero.kv_namespaces).toEqual([{ binding: "KV_BOT", id: ID_KV_VERO }]);
+  });
+  it("il file di prova non ha mai il modo vero", () => {
+    expect(prova.vars?.MODO_VERO).toBeUndefined();
+    expect(JSON.stringify(prova)).not.toContain(ID_KV_VERO);
   });
 });
 
@@ -62,14 +78,14 @@ describe("codice del bot", () => {
   it("lo scope di scrittura lo usa solo il passo della scrittura in ombra", () => {
     for (const [f, t] of sorgenti) if (!/(do|google)\.ts$/.test(f)) expect(t, f).not.toMatch(/SCOPE_SCRITTURA/);
   });
-  it("KV: mai il binding SNAPSHOT del sito, mai l'ID vero; KV_PROVA si usa solo attraverso kvDiProvaSicuro", () => {
+  it("KV: mai il binding SNAPSHOT del sito, mai l'ID vero; KV_BOT si usa solo attraverso kvDiProvaSicuro", () => {
     for (const [f, t] of sorgenti) {
       expect(t, f).not.toMatch(/SNAPSHOT|KVNamespace/);
       expect(t, f).not.toContain(ID_KV_VERO);
-      // Ogni uso di env.KV_PROVA (a parte la dichiarazione del tipo in index.ts) deve passare dalla guardia.
-      for (const m of t.matchAll(/\.KV_PROVA\b/g)) {
+      // Ogni uso di env.KV_BOT (a parte la dichiarazione del tipo in index.ts) deve passare dalla guardia.
+      for (const m of t.matchAll(/\.KV_BOT\b/g)) {
         const riga = t.slice(Math.max(0, m.index! - 40), m.index! + 20);
-        const soloControllo = /if \(!?this\.env\.KV_PROVA\)/.test(riga); // «c'e' il binding?», senza leggere o scrivere
+        const soloControllo = /if \(!?this\.env\.KV_BOT\)/.test(riga); // «c'e' il binding?», senza leggere o scrivere
         if (!soloControllo) expect(riga, `${f}: ${riga}`).toMatch(/kvDiProvaSicuro\(/);
       }
     }

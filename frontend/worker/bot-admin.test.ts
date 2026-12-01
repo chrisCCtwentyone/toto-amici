@@ -1,7 +1,7 @@
 // Prove della pagina admin (tappa 4, blocco 3): sessione, freno ai codici sconosciuti, stati HTTP, validazione della correzione.
 import { describe, expect, it } from "vitest";
 import {
-  DURATA_SESSIONE_ADMIN_S, FrenoCodici, MAX_CODICI_SCONOSCIUTI_MINUTO, TESTO_CORREGGI_NON_DISPONIBILE, chiaveSessioneAdmin, codiceDaIntestazione,
+  DURATA_SESSIONE_ADMIN_S, FrenoCodici, MAX_CODICI_SCONOSCIUTI_MINUTO, TESTO_CORREGGI_PRESA_IN_CARICO, chiaveSessioneAdmin, codiceDaIntestazione,
   correzioneValida, creaSessioneAdmin, gestisciRichiestaAdmin, linkAdmin, nomeAttore, nuovoCodiceAdmin, sessioneAdmin, type DipendenzeAdmin,
 } from "./bot/admin";
 import { GIOCATORI } from "./bot/status";
@@ -15,7 +15,7 @@ const finto = (): KVFinto => {
 };
 const OWNER = 111;
 const dip = (kv: KVMinimo, extra: Partial<DipendenzeAdmin> = {}): DipendenzeAdmin => ({
-  kv, eAdmin: (id) => id === OWNER, freno: new FrenoCodici(), adessoMs: 1_000_000, giocatori: GIOCATORI, ...extra,
+  kv, eAdmin: (id) => id === OWNER, freno: new FrenoCodici(), adessoMs: 1_000_000, giocatori: GIOCATORI, avviaCorrezione: async () => {}, ...extra,
 });
 
 describe("codice e chiave", () => {
@@ -109,11 +109,18 @@ describe("gestisciRichiestaAdmin", () => {
     const rotto: KVMinimo = { get: async () => { throw new Error("KV giu'"); }, put: async () => {} };
     expect((await gestisciRichiestaAdmin("chi-sono", `Bearer ${"d".repeat(32)}`, "", dip(rotto))).stato).toBe(503);
   });
-  it("correggi: valida ma non ancora portata = 501 chiaro; non valida = 400; senza link = 401", async () => {
+  it("correggi: valida = presa in carico (la catena parte con la sessione); non valida = 400; senza link = 401; catena che non parte = 500", async () => {
     const kv = finto();
     const codice = await creaSessioneAdmin(kv, { id: OWNER, nome: "Silvio" }, 0);
     const auth = `Bearer ${codice}`;
-    expect(await gestisciRichiestaAdmin("correggi", auth, corretta, dip(kv))).toEqual({ stato: 501, corpo: { errore: TESTO_CORREGGI_NON_DISPONIBILE } });
+    const avviate: unknown[] = [];
+    const avviaCorrezione: DipendenzeAdmin["avviaCorrezione"] = async (sessione, c) => { avviate.push([sessione, c]); };
+    expect(await gestisciRichiestaAdmin("correggi", auth, corretta, dip(kv, { avviaCorrezione }))).toEqual({
+      stato: 200, corpo: { corretta: true, messaggi: [TESTO_CORREGGI_PRESA_IN_CARICO], consegna: null },
+    });
+    expect(avviate).toHaveLength(1);
+    expect((avviate[0] as [unknown, { giocatore: string }])[1].giocatore).toBe(JSON.parse(corretta).giocatore.toUpperCase());
+    expect((await gestisciRichiestaAdmin("correggi", auth, corretta, dip(kv, { avviaCorrezione: async () => { throw new Error("giu'"); } }))).stato).toBe(500);
     expect((await gestisciRichiestaAdmin("correggi", auth, "non json", dip(kv))).stato).toBe(400);
     expect((await gestisciRichiestaAdmin("correggi", auth, "", dip(kv))).stato).toBe(400);
     expect((await gestisciRichiestaAdmin("correggi", null, corretta, dip(kv))).stato).toBe(401);

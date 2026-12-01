@@ -21,11 +21,35 @@ async function conRipiego(token: string, metodo: string, base: Record<string, un
   }
 }
 
+/** Chat "speciale": il messaggio va a tutti gli admin (avvisi automatici dopo il passaggio, come avvisa_admin del bot Python). */
+export const TUTTI_GLI_ADMIN = -1;
+let tuttiGliAdmin: readonly number[] = [];
+export function impostaDestinatariTutti(ids: readonly number[]): void {
+  tuttiGliAdmin = ids;
+}
+
+/** Manda a una chat, o a ciascun admin se la chat e' TUTTI_GLI_ADMIN: un 403 di uno non ferma gli altri; solo se non ne raggiunge nessuno solleva. */
+async function perOgniChat(chatId: number, invia: (chat: number) => Promise<void>): Promise<void> {
+  if (chatId !== TUTTI_GLI_ADMIN) return invia(chatId);
+  let riusciti = 0;
+  let ultimo: unknown;
+  for (const chat of tuttiGliAdmin) {
+    try {
+      await invia(chat);
+      riusciti++;
+    } catch (e) {
+      ultimo = e;
+      console.error("Telegram: invio a un admin non riuscito");
+    }
+  }
+  if (!riusciti) throw ultimo ?? new Error("nessun admin a cui mandare il messaggio");
+}
+
 const conTastiera = (tastiera?: Tastiera) => (tastiera ? { reply_markup: { inline_keyboard: tastiera } } : {});
 
 /** Il testo non scritto da noi va passato prima da escapeMarkdown (calcolo.ts). */
 export async function inviaMessaggio(token: string, chatId: number, testo: string, fetchFn: Fetch, tastiera?: Tastiera): Promise<void> {
-  await conRipiego(token, "sendMessage", { chat_id: chatId, text: testo, ...conTastiera(tastiera) }, fetchFn);
+  await perOgniChat(chatId, (chat) => conRipiego(token, "sendMessage", { chat_id: chat, text: testo, ...conTastiera(tastiera) }, fetchFn));
 }
 
 /** editMessageText come query.edit_message_text: senza tastiera, quella vecchia sparisce. */
@@ -40,7 +64,7 @@ export async function rispondiCallback(token: string, idCallback: string, testo:
 
 /** Testo senza parse_mode: per il riepilogo, dove gli asterischi devono restare letterali (come avvisa_admin(..., parse_mode=None)). */
 export async function inviaMessaggioSenzaFormato(token: string, chatId: number, testo: string, fetchFn: Fetch): Promise<void> {
-  await chiama(token, "sendMessage", { chat_id: chatId, text: testo }, fetchFn);
+  await perOgniChat(chatId, (chat) => chiama(token, "sendMessage", { chat_id: chat, text: testo }, fetchFn));
 }
 
 async function chiamaDocumento(token: string, chatId: number, nomeFile: string, contenuto: string, didascalia: string, formato: boolean, fetchFn: Fetch): Promise<void> {
@@ -56,10 +80,12 @@ async function chiamaDocumento(token: string, chatId: number, nomeFile: string, 
 
 /** sendDocument multipart. Didascalia in Markdown; se Telegram la rifiuta (400) la rimanda senza parse_mode. */
 export async function inviaDocumento(token: string, chatId: number, nomeFile: string, contenuto: string, didascalia: string, fetchFn: Fetch): Promise<void> {
-  try {
-    await chiamaDocumento(token, chatId, nomeFile, contenuto, didascalia, true, fetchFn);
-  } catch (e) {
-    if (!(e instanceof ErroreHttp) || e.status !== 400) throw e;
-    await chiamaDocumento(token, chatId, nomeFile, contenuto, didascalia, false, fetchFn);
-  }
+  await perOgniChat(chatId, async (chat) => {
+    try {
+      await chiamaDocumento(token, chat, nomeFile, contenuto, didascalia, true, fetchFn);
+    } catch (e) {
+      if (!(e instanceof ErroreHttp) || e.status !== 400) throw e;
+      await chiamaDocumento(token, chat, nomeFile, contenuto, didascalia, false, fetchFn);
+    }
+  });
 }
