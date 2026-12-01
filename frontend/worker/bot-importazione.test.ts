@@ -3,7 +3,7 @@
 // R38 (solo giornate chiuse, vale la foto, freno a 3 tentativi, /importa), R10 (righe corte), R11 (giornata mai per sottostringa).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { giornateDaFare, quotaPerFoglio, righeDaConsegna, righeSchedinaEsistente, statoConChiave, tentativiImportazione, testoImportazione } from "./bot/importazione";
-import { PASSI_IMPORTA } from "./bot/passi-importazione";
+import { importaInvio, PASSI_IMPORTA } from "./bot/passi-importazione";
 import type { Contesto } from "./bot/passi-lavori";
 import type { Consegna } from "./schedina";
 
@@ -251,5 +251,32 @@ describe("catena importa (sulla copia)", () => {
     const c = contesto(sito, storageFinto());
     (c.env as { SPREADSHEET_ID_COPIA: string }).SPREADSHEET_ID_COPIA = VERO;
     await expect(PASSI_IMPORTA["importa-scelta"](c, { chat: 7, giro: "g" })).rejects.toThrow(/uguale al foglio vero/);
+  });
+});
+
+describe("importaInvio: ricalcolo dopo l'importazione", () => {
+  const giro = "g1";
+  const prepara = (importate: string[]) => {
+    const accodati: [string, Record<string, unknown>][] = [];
+    const c = {
+      env: { TELEGRAM_TOKEN_PROVA: "t" },
+      storage: { get: async (k: string) => (k === `dati:${giro}` ? { giornata: 12, esito: { importate, uguali: [], diverse: {}, senza_quota: [], scartate: [], errori: [] } } : undefined), put: async () => undefined, delete: async () => true },
+      adesso: 0, accoda: async (p: string, a: Record<string, unknown>) => void accodati.push([p, a]),
+    } as unknown as Contesto;
+    return { c, accodati };
+  };
+  it("con schedine nuove accoda il ricalcolo della giornata (catena ombra, automatico)", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true, result: {} })));
+    const { c, accodati } = prepara(["MARIO"]);
+    await importaInvio(c, { giro, chat: 5 });
+    expect(accodati).toEqual([["token", { chat: 5, giro: "g1-ricalcolo", catena: "ombra", giornata: 12, automatico: true }]]);
+    vi.unstubAllGlobals();
+  });
+  it("senza schedine nuove non ricalcola", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true, result: {} })));
+    const { c, accodati } = prepara([]);
+    await importaInvio(c, { giro, chat: 5 });
+    expect(accodati).toEqual([]);
+    vi.unstubAllGlobals();
   });
 });

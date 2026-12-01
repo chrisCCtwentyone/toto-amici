@@ -200,6 +200,15 @@ export async function importaChiudi(c: Contesto, a: Argomenti): Promise<void> {
 export async function importaInvio(c: Contesto, a: Argomenti): Promise<void> {
   const d = await datiDi(c, a.giro);
   await c.storage.delete(`dati:${a.giro}`);
+  // Come ricalcola_dopo_salvataggio: una schedina nuova su partite gia' giocate resterebbe a 0 punti fino al calcolo successivo.
+  // Mai far fallire l'importazione per questo (R37). Giro automatico: tace se non cambia niente.
+  if (d.esito?.importate.length) {
+    try {
+      await c.accoda("token", { chat: a.chat, giro: `${a.giro}-ricalcolo`, catena: "ombra", giornata: d.giornata, automatico: true });
+    } catch {
+      console.error("importaInvio: ricalcolo dopo l'importazione non accodato");
+    }
+  }
   const testo = d.messaggio ?? (d.esito ? testoImportazione(d.giornata, d.esito) : null);
   if (!testo) return;
   // Come il Python: il giro automatico tace se il testo e' uguale all'ultimo (altrimenti 144 messaggi al giorno), /importa risponde sempre.
