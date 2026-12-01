@@ -41,6 +41,8 @@ echo "   - TELEGRAM_TOKEN (il token che hai appena incollato):"
 (cd frontend && printf '%s' "$TG_TOKEN" | npx wrangler secret put TELEGRAM_TOKEN --config wrangler.bot.vero.jsonc)
 echo "   - SPREADSHEET_ID (l'ID del foglio VERO, incollalo quando lo chiede):"
 (cd frontend && npx wrangler secret put SPREADSHEET_ID --config wrangler.bot.vero.jsonc)
+echo "   - GEMINI_API_KEY (la chiave Gemini per leggere le foto, incollala quando la chiede):"
+(cd frontend && npx wrangler secret put GEMINI_API_KEY --config wrangler.bot.vero.jsonc)
 chiedi "5) Ora, su Google, da' al service account il permesso di MODIFICA (Editor) sul foglio vero. Fatto?"
 chiedi "6) Metto il Worker in MODO VERO (scrive sul foglio vero, parla con tutti gli admin)."
 (cd frontend && npx wrangler deploy --config wrangler.bot.vero.jsonc)

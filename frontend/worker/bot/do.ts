@@ -20,6 +20,7 @@ import { eModoVero, impostaModo, prefisso, scritturaAttiva, tokenTelegramDi } fr
 import { nuovaPassword } from "./password";
 import { leggiComando, testoIstruzioni } from "./correggi";
 import { PASSI_CORREGGI } from "./passi-correggi";
+import { PASSI_FOTO } from "./passi-foto";
 import { PASSI_IMPORTA } from "./passi-importazione";
 import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
 import { testoEsitoPubblica } from "./pubblicazione";
@@ -387,7 +388,7 @@ export class BotDO extends DurableObject<Env> {
       if (!scaduta) return;
       const voce: Voce = scaduta;
       try {
-        await this.eseguiPasso(voce);
+        if ((await this.eseguiPasso(voce)) === "ripeti") return;
         const dopo = passoSuccessivo(catenaDi(voce.argomenti), voce.passo);
         // `programmato` vale solo per la prima voce (tolleranza di ritardo): i passi dopo sono voci normali.
         const { programmato: _programmato, ...argomenti } = voce.argomenti;
@@ -462,7 +463,8 @@ export class BotDO extends DurableObject<Env> {
     });
   }
 
-  private async eseguiPasso(voce: Voce): Promise<void> {
+  /** "ripeti" = il passo si e' riaccodato da solo (una foto per passo): la catena non avanza. */
+  private async eseguiPasso(voce: Voce): Promise<void | "ripeti"> {
     const { chat, giro } = voce.argomenti as { chat: number; giro: number | string };
     const adesso = Date.now();
     switch (voce.passo) {
@@ -617,6 +619,8 @@ export class BotDO extends DurableObject<Env> {
         await PASSI_IMPORTA[voce.passo](this.contesto(), voce.argomenti); return;
       case "correggi-scelta": case "correggi-leggi": case "correggi-applica": case "correggi-salva": case "correggi-invio":
         await PASSI_CORREGGI[voce.passo](this.contesto(), voce.argomenti); return;
+      case "foto-controllo": case "foto-partite": case "foto-leggi": case "foto-invio": case "foto-scrivi": case "foto-fine":
+        return PASSI_FOTO[voce.passo](this.contesto(), voce.argomenti);
       case "manuale-salva": await manualeSalva(this.contesto(), voce.argomenti); return;
       case "pubblica-partite": await pubblicaPartite(this.contesto(), voce.argomenti); return;
       case "pubblica-leggi": await pubblicaLeggi(this.contesto(), voce.argomenti); return;

@@ -184,7 +184,8 @@ export async function applicaEsito(c: Contesto, chat: number, utente: number, id
   else if (s?.tipo === "manuale") {
     const { tipo: _tipo, giornata, ...risultato } = s;
     await c.accoda("token-scrittura", { chat, utente, giro, catena: "manuale", giornata, risultato, nome });
-  }
+  } else if (s?.tipo === "foto") await c.accoda("token-scrittura", { chat, utente, giro, catena: "foto", giornata: s.giornata, giocatore: s.giocatore, file_id: s.file_id, idMessaggio });
+  else if (s?.tipo === "foto-salva") await c.accoda("token-scrittura", { chat, utente, giro, catena: "foto-salva", giornata: s.giornata, giocatore: s.giocatore, lettura: s.lettura, idMessaggio });
   const token = tokenTelegram(c);
   for (const r of esito.risposte) {
     if (r.modifica && typeof idMessaggio === "number") await modificaMessaggio(token, chat, idMessaggio, r.testo, fetchDelMomento, r.tastiera);
@@ -236,7 +237,7 @@ export function testoErrore(catena: string, messaggio: string, extra: { giornata
     status: "controllo dello status", programma: "controllo del promemoria", promemoria: "promemoria delle schedine",
     anomalie: "controllo delle anomalie", riepilogo: "riepilogo", schedine: "comando /schedine",
     partite: "passo della conversazione (conversazione annullata, scrivi /start)",
-    pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito", manuale: "inserimento del risultato a mano", correggi: "correzione della schedina",
+    foto: "controllo e lettura delle foto", "foto-salva": "salvataggio della schedina", pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito", manuale: "inserimento del risultato a mano", correggi: "correzione della schedina",
   };
   const vecchie = catena === "status" || catena === "confronto" || catena === "giornata";
   return `${extra.automatico || !vecchie ? prefisso() : ""}❌ Errore durante il ${cosa[catena] ?? catena}: ${m}`;

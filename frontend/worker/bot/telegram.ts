@@ -67,6 +67,26 @@ export async function inviaConTastieraFissa(token: string, chatId: number, testo
   await perOgniChat(chatId, (chat) => chiama(token, "sendMessage", { chat_id: chat, text: testo, reply_markup: { keyboard: tasti, resize_keyboard: true, is_persistent: true } }, fetchFn));
 }
 
+/** editMessageText senza parse_mode: il riepilogo della lettura IA ha underscore (OVER_2.5) che il Markdown romperebbe. */
+export async function modificaMessaggioSenzaFormato(token: string, chatId: number, idMessaggio: number, testo: string, fetchFn: Fetch, tastiera?: Tastiera): Promise<void> {
+  await chiama(token, "editMessageText", { chat_id: chatId, message_id: idMessaggio, text: testo, ...conTastiera(tastiera) }, fetchFn);
+}
+
+const MAX_FOTO_BYTE = 8_000_000;
+
+/** Scarica una foto da Telegram (getFile + file). Il token sta negli URL: nessun errore o log lo riporta. */
+export async function scaricaFile(token: string, fileId: string, fetchFn: Fetch): Promise<Uint8Array> {
+  const info = await richiediConRetry("Telegram getFile", `https://api.telegram.org/bot${token}/getFile`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ file_id: fileId }),
+  }, fetchFn);
+  const percorso = ((await info.json()) as { result?: { file_path?: string } }).result?.file_path;
+  if (!percorso) throw new Error("Telegram non ha dato il file");
+  const r = await richiediConRetry("Telegram file", `https://api.telegram.org/file/bot${token}/${percorso}`, { method: "GET" }, fetchFn);
+  const byte = new Uint8Array(await r.arrayBuffer());
+  if (byte.length === 0 || byte.length > MAX_FOTO_BYTE) throw new Error("foto vuota o troppo grande");
+  return byte;
+}
+
 /** Testo senza parse_mode: per il riepilogo, dove gli asterischi devono restare letterali (come avvisa_admin(..., parse_mode=None)). */
 export async function inviaMessaggioSenzaFormato(token: string, chatId: number, testo: string, fetchFn: Fetch, tastiera?: Tastiera): Promise<void> {
   await perOgniChat(chatId, (chat) => chiama(token, "sendMessage", { chat_id: chat, text: testo, ...conTastiera(tastiera) }, fetchFn));

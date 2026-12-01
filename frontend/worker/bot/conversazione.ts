@@ -19,14 +19,15 @@ import type { Tastiera } from "./telegram";
 
 export const SCADENZA_CONVERSAZIONE_MS = 24 * 3600 * 1000;
 export const TESTO_ANNULLATO = "❌ Operazione annullata. Scrivi /start per riaprire il menu.";
-export const TESTO_NO_FOTO = "In tappa 3 non leggo le foto: usa il bot vero.";
 const TESTO_NO_CHIAVE = "In tappa 3 non cambio la chiave: usa il bot vero.";
 
 export type NomeStato =
   | "MENU" | "ATTESA_FOTO" | "SCELTA_GIORNATA" | "SCELTA_GIOCATORE" | "CONFERMA"
   | "SCELTA_GIORNATA_UPDATE" | "SCELTA_GIORNATA_MANUALE" | "SCELTA_PARTITA_MANUALE"
-  | "ATTESA_RISULTATO" | "CONFERMA_RISULTATO";
+  | "ATTESA_RISULTATO" | "CONFERMA_RISULTATO" | "CONFERMA_LETTURA";
 
+/** Quello che l'IA ha letto da una schedina, in attesa del «Conferma e Salva». */
+export type LetturaSalvata = { righe: { partita_id: number; partita: string; pronostico: string; quota: number }[]; vincita: number | null };
 export type PartitaScelta = { casa: string; ospite: string; casa_full: string; ospite_full: string };
 /** Partita come arriva da Football-Data, ridotta ai campi che servono qui. */
 export type PartitaFD = {
@@ -43,6 +44,7 @@ export type StatoConversazione = {
   partita?: PartitaScelta;
   risultato?: { gol_casa: number; gol_ospite: number };
   attesa?: "partite_schedina" | "partite_manuale"; // sto aspettando {tipo:"dati"} dal DO
+  lettura?: LetturaSalvata;
   aggiornato_il: number;
 };
 export type Evento =
@@ -53,7 +55,9 @@ export type Evento =
   | { tipo: "dati"; partite: PartitaFD[] | null };
 export type Risposta = { testo: string; tastiera?: Tastiera; modifica?: boolean };
 export type Richiesta = { tipo: "partite"; giornata: number } | { tipo: "confronto"; giornata: number }
-  | { tipo: "manuale"; giornata: number; casa: string; ospite: string; gol_casa: number; gol_ospite: number };
+  | { tipo: "manuale"; giornata: number; casa: string; ospite: string; gol_casa: number; gol_ospite: number }
+  | { tipo: "foto"; giornata: number; giocatore: string; file_id: string[] }
+  | { tipo: "foto-salva"; giornata: number; giocatore: string; lettura: LetturaSalvata };
 export type Esito = { stato: StatoConversazione | null; risposte: Risposta[]; serve?: Richiesta };
 
 const bottone = (text: string, callback_data: string) => ({ text, callback_data });
@@ -128,6 +132,7 @@ function menu(owner: boolean): Risposta {
   return { testo: "👋 *Menu Principale Toto-Amici*\nCosa vuoi fare?", tastiera };
 }
 
+const testoAnalisi = (nFoto: number, giocatore: string): string => `⏳ L'IA Gemini sta analizzando le foto (${nFoto}) di ${capitalizza(giocatore)}...`;
 const DOMANDA_GIORNATA_FOTO = "📅 A quale **Giornata** si riferisce questa bolletta?";
 
 function chiediGiocatore(s: StatoConversazione, adesso: number): Esito {
@@ -235,9 +240,18 @@ function callback(s: StatoConversazione, data: string, adesso: number): Esito | 
     }
     case "CONFERMA":
       if (annulla || data === "conferma_no") return annullato(true);
-      // Il Python qui controlla i doppioni su Sheets e poi chiama Gemini: in tappa 3 ci si ferma.
-      if (data === "conferma_si") return chiudi([{ testo: TESTO_NO_FOTO, modifica: true }]);
+      // Doppioni e lettura con Gemini li fa la catena "foto" (passi-foto.ts); lo stato riparte da CONFERMA_LETTURA.
+      if (data === "conferma_si" && s.giocatore && giornataValida(s.giornata)) {
+        return chiudi([{ testo: testoAnalisi(s.file_id.length, s.giocatore), modifica: true }],
+          { tipo: "foto", giornata: Number(s.giornata), giocatore: s.giocatore, file_id: s.file_id });
+      }
       return null;
+    case "CONFERMA_LETTURA": {
+      if (annulla || data === "salva_ia_no") return chiudi([{ testo: "❌ Salvataggio annullato. Carica foto più chiare o correggi a mano.", modifica: true }]);
+      if (data !== "salva_ia_si" || !s.lettura || !s.giocatore || !giornataValida(s.giornata)) return null;
+      return chiudi([{ testo: "⏳ Scrittura su Google Sheets in corso...", modifica: true }],
+        { tipo: "foto-salva", giornata: Number(s.giornata), giocatore: s.giocatore, lettura: s.lettura });
+    }
     case "SCELTA_GIORNATA_UPDATE": {
       if (annulla) return annullato(true);
       const g = /^update_(\d+)$/.exec(data)?.[1];

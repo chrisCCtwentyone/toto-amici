@@ -8,8 +8,9 @@ export type NomePasso =
   | "riepilogo-leggi" | "riepilogo-invio" | "backup-leggi" | "backup-invio"
   | "partite" | "schedine" | "pubblica-partite" | "pubblica-leggi" | "pubblica-costruisci" | "pubblica-scrivi"
   | "importa-scelta" | "importa-stato" | "importa-sito" | "importa-scrivi" | "importa-confronta" | "importa-chiudi" | "importa-invio" | "manuale-salva"
-  | "correggi-scelta" | "correggi-leggi" | "correggi-applica" | "correggi-salva" | "correggi-invio";
-export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa" | "manuale" | "correggi";
+  | "correggi-scelta" | "correggi-leggi" | "correggi-applica" | "correggi-salva" | "correggi-invio"
+  | "foto-controllo" | "foto-partite" | "foto-leggi" | "foto-invio" | "foto-scrivi" | "foto-fine";
+export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa" | "manuale" | "correggi" | "foto" | "foto-salva";
 
 /** I passi di ogni tipo di lavoro, in ordine: la voce porta `catena` negli argomenti (se manca, "status"). Un solo I/O per passo (10 ms di CPU). */
 const CATENE: Record<Catena, readonly NomePasso[]> = {
@@ -38,6 +39,10 @@ const CATENE: Record<Catena, readonly NomePasso[]> = {
   manuale: ["token-scrittura", "manuale-salva", "token", "leggi", "scrivi-ombra", "verifica-ombra"],
   // /correggi e /admin/correggi (passi-correggi.ts): schedina del sito corretta sul KV; la quota di una schedina gia' nel foglio anche sul foglio.
   correggi: ["token-scrittura", "correggi-scelta", "correggi-leggi", "correggi-applica", "correggi-salva", "correggi-invio"],
+  // Lettura delle foto di una schedina con Gemini (passi-foto.ts): una foto per passo di `foto-leggi` (che si riaccoda da solo).
+  // Il token di scrittura serve alla lettura di Giocate (doppioni) sulla COPIA; il salvataggio e' una catena a parte, dopo il «si» dell'utente.
+  foto: ["token-scrittura", "foto-controllo", "foto-partite", "foto-leggi", "foto-invio"],
+  "foto-salva": ["token-scrittura", "foto-scrivi", "foto-fine"],
 };
 
 export const catenaDi = (argomenti: Record<string, unknown>): Catena =>

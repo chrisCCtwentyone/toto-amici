@@ -23,6 +23,8 @@ export interface Env {
   /** ID della COPIA del foglio, su cui (e solo su cui) il bot di prova scrive in ombra. Rifiutato se uguale a SPREADSHEET_ID. */
   SPREADSHEET_ID_COPIA?: string;
   FOOTBALL_DATA_KEY?: string;
+  /** Chiave Gemini per la lettura delle foto (la stessa del sito); si imposta a parte con `wrangler secret put`. */
+  GEMINI_API_KEY?: string;
   /** KV di PROVA (mai quello del sito): ci si scrive solo da kv.ts, che rifiuta un namespace senza il marcatore di prova. */
   KV_BOT?: KVMinimo;
   /** ID Telegram dell'owner, stesso formato di ADMIN_ID su Render (intero). Solo lui puo' usare il bot di prova. */
