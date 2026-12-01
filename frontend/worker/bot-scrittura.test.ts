@@ -20,8 +20,10 @@ describe("idCopiaSicuro", () => {
 });
 
 describe("scriviEsitoSuCopia", () => {
+  let righeCopia = 1000;
   const chiamate: { url: string; metodo: string; corpo: unknown; auth: string | null }[] = [];
   const fetchFinto = (async (url: string, init: RequestInit) => {
+    if (!init.body) return new Response(JSON.stringify({ sheets: [{ properties: { sheetId: 7, title: "Giocate", gridProperties: { rowCount: righeCopia } } }] }), { status: 200 });
     chiamate.push({ url, metodo: init.method ?? "GET", corpo: JSON.parse(String(init.body)), auth: new Headers(init.headers).get("Authorization") });
     return new Response("{}", { status: 200 });
   }) as unknown as typeof fetch;
@@ -42,6 +44,19 @@ describe("scriviEsitoSuCopia", () => {
     expect(chiamate[2]?.url).toContain("/values/Classifica!A1?valueInputOption=USER_ENTERED");
     expect(chiamate[3]?.url).toContain("/values/Cassa!A%3AD:append?valueInputOption=USER_ENTERED");
     for (const c of chiamate) { expect(c.url).not.toContain(VERO); expect(c.auth).toBe("Bearer tok"); }
+  });
+
+  it("allunga Giocate sulla copia se le righe da scrivere sono oltre la griglia (copia piu' corta del foglio vero)", async () => {
+    chiamate.length = 0;
+    righeCopia = 2081;
+    await scriviEsitoSuCopia(id, { celle: [{ range: "Giocate!G2082", values: [["V"]] }], stili: [], classifica: null, cassaNuove: [] } as never, "tok", fetchFinto);
+    expect(chiamate[0]?.corpo).toEqual({ requests: [{ appendDimension: { sheetId: 7, dimension: "ROWS", length: 1 } }] });
+    expect(chiamate[0]?.url).toContain(`/${COPIA}:batchUpdate`);
+    expect(chiamate[1]?.url).toContain("/values:batchUpdate");
+    chiamate.length = 0;
+    righeCopia = 3000;
+    await scriviEsitoSuCopia(id, { celle: [{ range: "Giocate!G2082", values: [["V"]] }], stili: [], classifica: null, cassaNuove: [] } as never, "tok", fetchFinto);
+    expect(JSON.stringify(chiamate.map((c) => c.corpo))).not.toContain("appendDimension");
   });
 
   it("non scrive nulla se il calcolo non ha niente da scrivere (nessuna riga Cassa vuota)", async () => {

@@ -42,11 +42,25 @@ export async function scriviStatoSuCopia(id: IdCopia, valori: Cella[][], token: 
   await invia("Scrittura Stato", id, `/values/${encodeURIComponent("Stato!A1")}?valueInputOption=RAW`, "PUT", { values: valori }, token, fetchFn);
 }
 
+/** La copia e' di giorni fa e il foglio vero cresce: se la scheda Giocate della copia ha meno righe di quelle da scrivere, la allunga (appendDimension). */
+async function allungaGiocateSeServe(id: IdCopia, celle: EsitoDaScrivere["celle"], token: string, fetchFn: Fetch): Promise<void> {
+  const servono = Math.max(0, ...celle.map((c) => Number(/(\d+)$/.exec(c.range)?.[1] ?? 0)));
+  const r = await richiediConRetry("Lettura dimensioni copia", `${URL_FOGLI}/${encodeURIComponent(id)}?fields=sheets(properties(sheetId,title,gridProperties(rowCount)))`,
+    { headers: { Authorization: `Bearer ${token}` } }, fetchFn);
+  const g = ((await r.json()) as { sheets?: { properties?: { sheetId: number; title: string; gridProperties?: { rowCount?: number } } }[] }).sheets
+    ?.find((x) => x.properties?.title === "Giocate")?.properties;
+  const ha = g?.gridProperties?.rowCount ?? Infinity;
+  if (g && ha < servono) {
+    await invia("Allungamento Giocate", id, ":batchUpdate", "POST", { requests: [{ appendDimension: { sheetId: g.sheetId, dimension: "ROWS", length: servono - ha } }] }, token, fetchFn);
+  }
+}
+
 export type EsitoDaScrivere =Pick<EsitoCalcolo, "celle" | "stili" | "classifica" | "cassaNuove">;
 
 /** Le scritture di esegui_calcolo_risultati, nello stesso ordine: Giocate (valori poi colori), Classifica, Cassa. */
 export async function scriviEsitoSuCopia(id: IdCopia, esito: EsitoDaScrivere, token: string, fetchFn: Fetch): Promise<void> {
   if (esito.celle.length) {
+    await allungaGiocateSeServe(id, esito.celle, token, fetchFn);
     await invia("Scrittura Giocate", id, "/values:batchUpdate", "POST", { valueInputOption: "USER_ENTERED", data: esito.celle }, token, fetchFn);
     await invia("Scrittura colori Giocate", id, ":batchUpdate", "POST", { requests: esito.stili }, token, fetchFn);
   }
