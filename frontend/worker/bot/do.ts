@@ -1,7 +1,7 @@
 // BotDO: istanza unica, SQLite. Riceve gli update dal Worker, li gestisce uno alla volta e fa girare la coda dei passi.
 // Su Sheets scrive solo in ombra su una copia (scrittura.ts); sul KV solo quello di PROVA (kv.ts); mai Gemini, mai il webhook impostato da qui. Sezioni 1-3 di docs/BOT-CLOUDFLARE-TAPPA3.md.
 import { DurableObject } from "cloudflare:workers";
-import { calcolaGiornata, escapeMarkdown, rigaEDellaGiornata, type Cella, type EsitoCalcolo, type Partita } from "../calcolo";
+import { calcolaGiornata, escapeMarkdown, rigaEDellaGiornata, type Cella, type EsitoCalcolo, type Partita, type RisultatoManuale } from "../calcolo";
 import { leggiAmbiente, SCOPE_SCRITTURA } from "../sheets";
 import { accoda, catenaDi, eScaduta, estraiScaduta, passoSuccessivo, prossimoAlarm, type NomePasso, type Voce } from "./coda";
 import { transizione, type Evento, type StatoConversazione } from "./conversazione";
@@ -12,8 +12,10 @@ import { applicaEsito, chiaveConversazione, eseguiPassoLavoro, PREFISSO_PROVA, t
 import {
   assicuraToken, leggiFogliCalcoloConToken, leggiGiocateAB, leggiSheetIdGiocateConToken, scambiaTokenGoogle, type TokenGoogle,
 } from "./google";
+import { leggiAdminIds, tracciaAzione } from "./admins";
 import { creaSessioneAdmin, FrenoCodici, gestisciRichiestaAdmin, linkAdmin, nomeAttore, type RispostaAdmin } from "./admin";
 import { kvDiProvaSicuro } from "./kv";
+import { manualeSalva } from "./manuale";
 import { nuovaPassword } from "./password";
 import { PASSI_IMPORTA } from "./passi-importazione";
 import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pubblicaScrivi, ultimoEsitoPubblicazione } from "./passi-pubblica";
@@ -40,7 +42,7 @@ const NON_PORTATI = new Set(["/setkey", "/diagnostica", "/correggi", "/archivias
 interface Update {
   update_id?: unknown;
   message?: { text?: string; photo?: { file_id?: string }[]; from?: { id?: number; first_name?: string; last_name?: string }; chat?: { id?: number } };
-  callback_query?: { id?: string; data?: string; from?: { id?: number }; message?: { message_id?: number; chat?: { id?: number } } };
+  callback_query?: { id?: string; data?: string; from?: { id?: number; first_name?: string; last_name?: string }; message?: { message_id?: number; chat?: { id?: number } } };
 }
 
 const fetchDelMomento: typeof fetch = (input, init) => fetch(input, init);
@@ -157,6 +159,10 @@ export class BotDO extends DurableObject<Env> {
     return Number.isSafeInteger(owner) && owner > 0 && idUtente === owner;
   }
 
+  private eAdmin(idUtente: number | undefined): boolean {
+    return idUtente !== undefined && leggiAdminIds(this.env.ADMIN_ID, this.env.ADMIN_IDS).includes(idUtente);
+  }
+
   private async gestisci(corpo: string): Promise<void> {
     let u: Update;
     try {
@@ -166,8 +172,8 @@ export class BotDO extends DurableObject<Env> {
       return;
     }
     if (typeof u.update_id !== "number") return;
-    // Solo l'owner (decisione dell'utente): gli altri si ignorano in silenzio, senza nemmeno scrivere in storage.
-    if (!this.eOwner(u.message?.from?.id ?? u.callback_query?.from?.id)) return;
+    // Solo gli admin (l'owner piu' ADMIN_IDS): gli altri si ignorano in silenzio, senza nemmeno scrivere in storage.
+    if (!this.eAdmin(u.message?.from?.id ?? u.callback_query?.from?.id)) return;
     const token = this.env.TELEGRAM_TOKEN_PROVA;
     if (!token) {
       console.error("BotDO: TELEGRAM_TOKEN_PROVA mancante");
@@ -198,7 +204,7 @@ export class BotDO extends DurableObject<Env> {
     const comando = primo.split("@")[0]!.toLowerCase();
     const giro = idUpdate;
     if (comando === "/start" || comando === "/cancel") {
-      await this.conversazione(chat, utente, undefined, idUpdate, { tipo: "comando", comando: comando.slice(1), owner: true });
+      await this.conversazione(chat, utente, undefined, idUpdate, { tipo: "comando", comando: comando.slice(1), owner: this.eOwner(utente) });
     } else if (comando === "/status") await this.avviaCatena("token", { chat, giro, catena: "status" });
     else if (comando === "/riepilogo") await this.avviaCatena("token", { chat, giro, catena: "riepilogo", forza: true });
     else if (comando === "/backup") await this.avviaCatena("token", { chat, giro, catena: "backup" });
@@ -283,7 +289,7 @@ export class BotDO extends DurableObject<Env> {
   async richiestaAdmin(percorso: "chi-sono" | "correggi", autorizzazione: string | null, corpo: string): Promise<RispostaAdmin> {
     try {
       return await gestisciRichiestaAdmin(percorso, autorizzazione, corpo, {
-        kv: await kvDiProvaSicuro(this.env.KV_PROVA), eAdmin: (id) => this.eOwner(id), freno: this.frenoCodici, adessoMs: Date.now(), giocatori: GIOCATORI,
+        kv: await kvDiProvaSicuro(this.env.KV_PROVA), eAdmin: (id) => this.eAdmin(id), freno: this.frenoCodici, adessoMs: Date.now(), giocatori: GIOCATORI,
       });
     } catch (e) {
       console.error("BotDO: richiesta admin non verificabile:", e instanceof Error ? e.message : "errore");
@@ -297,13 +303,13 @@ export class BotDO extends DurableObject<Env> {
     const chat = c.message?.chat?.id ?? c.from?.id;
     const utente = c.from?.id;
     if (typeof chat !== "number" || typeof utente !== "number") return;
-    await this.conversazione(chat, utente, c.message?.message_id, idUpdate, { tipo: "callback", data: c.data ?? "" });
+    await this.conversazione(chat, utente, c.message?.message_id, idUpdate, { tipo: "callback", data: c.data ?? "" }, nomeAttore({ id: utente, first_name: c.from?.first_name, last_name: c.from?.last_name }));
   }
 
   /** Un evento alla macchina a stati: legge `conv:<chat>:<utente>`, applica la transizione, salva (o cancella) e risponde. */
-  private async conversazione(chat: number, utente: number, idMessaggio: number | undefined, giro: number, evento: Evento): Promise<void> {
+  private async conversazione(chat: number, utente: number, idMessaggio: number | undefined, giro: number, evento: Evento, nome?: string): Promise<void> {
     const stato = (await this.ctx.storage.get<StatoConversazione>(chiaveConversazione(chat, utente))) ?? null;
-    await applicaEsito(this.contesto(), chat, utente, idMessaggio, giro, transizione(stato, evento, Date.now()));
+    await applicaEsito(this.contesto(), chat, utente, idMessaggio, giro, transizione(stato, evento, Date.now()), nome);
   }
 
   private contesto(): Contesto {
@@ -406,12 +412,12 @@ export class BotDO extends DurableObject<Env> {
   }
 
   /** Il calcolo della giornata dai dati letti (array SPARSO: i buchi li salta calcolaGiornata, cosi' idx e' l'indice vero del foglio). */
-  private calcolaDaDati(dati: DatiLettura): EsitoCalcolo {
+  private calcolaDaDati(dati: DatiLettura, manualiExtra?: RisultatoManuale[]): EsitoCalcolo {
     const righeGiocate: Cella[][] = [];
     for (const [i, r] of dati.giocate) righeGiocate[i] = [...r];
     return calcolaGiornata({
       giornata: dati.giornata, partite: dati.partite, righeStato: dati.stato, righeGiocate,
-      righeClassifica: dati.classifica, righeCassa: dati.cassa, sheetIdGiocate: dati.sheetId,
+      righeClassifica: dati.classifica, righeCassa: dati.cassa, sheetIdGiocate: dati.sheetId, manualiExtra,
     });
   }
 
@@ -500,7 +506,8 @@ export class BotDO extends DurableObject<Env> {
       case "scrivi-ombra": {
         const dati = await this.ctx.storage.get<DatiLettura>(`dati:${giro}`);
         if (!dati) throw new Error("dati della lettura assenti");
-        const esito = this.calcolaDaDati(dati);
+        const { risultato } = voce.argomenti as { risultato?: RisultatoManuale };
+        const esito = this.calcolaDaDati(dati, risultato && [risultato]);
         const idCopia = idCopiaSicuro(this.env);
         await scriviEsitoSuCopia(idCopia, esito, (await this.tokenScrittura(adesso)).valore, fetchDelMomento);
         const { stili: _stili, ...senzaStili } = esito;
@@ -518,7 +525,18 @@ export class BotDO extends DurableObject<Env> {
         const copia = await leggiFogliCalcoloConToken(idCopiaSicuro(this.env), (await this.tokenValido(adesso)).valore, fetchDelMomento);
         const giocateCopia = (copia.righeGiocate ?? []).flatMap((r, i) => (r.length && rigaEDellaGiornata(r[0], dati.giornata) ? [[i, r] as const] : []));
         const diff = confrontaConFoglio(esito, giocateCopia, copia.righeClassifica);
-        const { automatico } = voce.argomenti as { automatico?: boolean };
+        const { automatico, risultato } = voce.argomenti as { automatico?: boolean; risultato?: RisultatoManuale };
+        // Risultato a mano: il report del ricalcolo va a chi l'ha inserito, sempre (come `report` di applica_risultato_manuale).
+        if (risultato) {
+          await inviaMessaggio(token, chat, `[PROVA] ${esito.report}`, fetchDelMomento);
+          // Gli altri admin vedono chi ha toccato i punteggi (R18). Non solleva mai.
+          const { utente, nome } = voce.argomenti as { utente?: number; nome?: string };
+          if (typeof utente === "number") {
+            const r = risultato;
+            await tracciaAzione(token, leggiAdminIds(this.env.ADMIN_ID, this.env.ADMIN_IDS), { id: utente, nome: nome ?? `Admin ${utente}` },
+              `ha inserito a mano ${escapeMarkdown(r.casa)} ${r.gol_casa}-${r.gol_ospite} ${escapeMarkdown(r.ospite)} (Giornata ${dati.giornata}).`);
+          }
+        }
         const impronta = `${dati.giornata}|${await sha256Corto(JSON.stringify([esito.celle, esito.classifica, esito.cassaNuove]))}`;
         const chiave = `impronta-ombra:${dati.giornata}`;
         // Giro automatico: si scrive a ogni giro, ma si avvisa solo se qualcosa e' cambiato o la rilettura non torna.
@@ -541,6 +559,7 @@ export class BotDO extends DurableObject<Env> {
       case "importa-scelta": case "importa-stato": case "importa-sito": case "importa-scrivi":
       case "importa-confronta": case "importa-chiudi": case "importa-invio":
         await PASSI_IMPORTA[voce.passo](this.contesto(), voce.argomenti); return;
+      case "manuale-salva": await manualeSalva(this.contesto(), voce.argomenti); return;
       case "pubblica-partite": await pubblicaPartite(this.contesto(), voce.argomenti); return;
       case "pubblica-leggi": await pubblicaLeggi(this.contesto(), voce.argomenti); return;
       case "pubblica-costruisci": await pubblicaCostruisci(this.contesto(), voce.argomenti); return;

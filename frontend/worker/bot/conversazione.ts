@@ -20,7 +20,6 @@ import type { Tastiera } from "./telegram";
 export const SCADENZA_CONVERSAZIONE_MS = 24 * 3600 * 1000;
 export const TESTO_ANNULLATO = "❌ Operazione annullata. Scrivi /start per riaprire il menu.";
 export const TESTO_NO_FOTO = "In tappa 3 non leggo le foto: usa il bot vero.";
-export const TESTO_NO_SALVO = "In tappa 3 non salvo: usa il bot vero.";
 const TESTO_NO_CHIAVE = "In tappa 3 non cambio la chiave: usa il bot vero.";
 
 export type NomeStato =
@@ -53,7 +52,8 @@ export type Evento =
   | { tipo: "comando"; comando: string; owner?: boolean }
   | { tipo: "dati"; partite: PartitaFD[] | null };
 export type Risposta = { testo: string; tastiera?: Tastiera; modifica?: boolean };
-export type Richiesta = { tipo: "partite"; giornata: number } | { tipo: "confronto"; giornata: number };
+export type Richiesta = { tipo: "partite"; giornata: number } | { tipo: "confronto"; giornata: number }
+  | { tipo: "manuale"; giornata: number; casa: string; ospite: string; gol_casa: number; gol_ospite: number };
 export type Esito = { stato: StatoConversazione | null; risposte: Risposta[]; serve?: Richiesta };
 
 const bottone = (text: string, callback_data: string) => ({ text, callback_data });
@@ -269,7 +269,12 @@ function callback(s: StatoConversazione, data: string, adesso: number): Esito | 
     case "CONFERMA_RISULTATO":
       // Qui il Python ha solo confermamanuale_*: annulla_azione non e' tra i callback ammessi.
       if (data === "confermamanuale_no") return annullato(true);
-      if (data === "confermamanuale_si") return chiudi([{ testo: TESTO_NO_SALVO, modifica: true }]);
+      if (data === "confermamanuale_si") {
+        const giornata = Number(s.giornata);
+        if (!s.partita || !s.risultato || !Number.isInteger(giornata)) return annullato(true);
+        return chiudi([{ testo: "⏳ Applico il risultato e ricalcolo i punteggi...", modifica: true }],
+          { tipo: "manuale", giornata, casa: s.partita.casa_full, ospite: s.partita.ospite_full, ...s.risultato });
+      }
       return null;
   }
 }

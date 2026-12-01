@@ -24,6 +24,8 @@ export interface Env {
   KV_PROVA?: KVMinimo;
   /** ID Telegram dell'owner, stesso formato di ADMIN_ID su Render (intero). Solo lui puo' usare il bot di prova. */
   ADMIN_ID?: string;
+  /** Altri admin, separati da virgola (come ADMIN_IDS su Render). Sul Worker di prova NON si imposta: in prova scrive solo all'owner. */
+  ADMIN_IDS?: string;
 }
 
 const MAX_CORPO = 1_000_000;

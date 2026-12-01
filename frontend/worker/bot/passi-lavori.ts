@@ -173,7 +173,7 @@ const schedine = async (c: Contesto, a: Argomenti) => {
 // --- Conversazione ---
 
 /** Salva (o cancella) lo stato della conversazione, manda le risposte e avvia quello che la transizione chiede (`serve`). */
-export async function applicaEsito(c: Contesto, chat: number, utente: number, idMessaggio: number | undefined, giro: number | string, esito: Esito): Promise<void> {
+export async function applicaEsito(c: Contesto, chat: number, utente: number, idMessaggio: number | undefined, giro: number | string, esito: Esito, nome?: string): Promise<void> {
   const chiave = chiaveConversazione(chat, utente);
   if (esito.stato) await c.storage.put(chiave, esito.stato);
   else await c.storage.delete(chiave);
@@ -181,6 +181,10 @@ export async function applicaEsito(c: Contesto, chat: number, utente: number, id
   const s = esito.serve;
   if (s?.tipo === "partite") await c.accoda("partite", { chat, utente, giro, catena: "partite", giornata: s.giornata, idMessaggio });
   else if (s?.tipo === "confronto") await c.accoda("token", { chat, giro, catena: "confronto", giornata: s.giornata });
+  else if (s?.tipo === "manuale") {
+    const { tipo: _tipo, giornata, ...risultato } = s;
+    await c.accoda("token-scrittura", { chat, utente, giro, catena: "manuale", giornata, risultato, nome });
+  }
   const token = tokenTelegram(c);
   for (const r of esito.risposte) {
     if (r.modifica && typeof idMessaggio === "number") await modificaMessaggio(token, chat, idMessaggio, r.testo, fetchDelMomento, r.tastiera);
@@ -232,7 +236,7 @@ export function testoErrore(catena: string, messaggio: string, extra: { giornata
     status: "controllo dello status", programma: "controllo del promemoria", promemoria: "promemoria delle schedine",
     anomalie: "controllo delle anomalie", riepilogo: "riepilogo", schedine: "comando /schedine",
     partite: "passo della conversazione (conversazione annullata, scrivi /start)",
-    pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito",
+    pubblica: "pubblicazione dello snapshot", importa: "importazione delle schedine del sito", manuale: "inserimento del risultato a mano",
   };
   const vecchie = catena === "status" || catena === "confronto" || catena === "giornata";
   return `${extra.automatico || !vecchie ? PREFISSO_PROVA : ""}❌ Errore durante il ${cosa[catena] ?? catena}: ${m}`;

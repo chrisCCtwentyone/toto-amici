@@ -7,8 +7,8 @@ export type NomePasso =
   | "anomalie-partite" | "anomalie-giocate" | "anomalie-invio"
   | "riepilogo-leggi" | "riepilogo-invio" | "backup-leggi" | "backup-invio"
   | "partite" | "schedine" | "pubblica-partite" | "pubblica-leggi" | "pubblica-costruisci" | "pubblica-scrivi"
-  | "importa-scelta" | "importa-stato" | "importa-sito" | "importa-scrivi" | "importa-confronta" | "importa-chiudi" | "importa-invio";
-export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa";
+  | "importa-scelta" | "importa-stato" | "importa-sito" | "importa-scrivi" | "importa-confronta" | "importa-chiudi" | "importa-invio" | "manuale-salva";
+export type Catena = "status" | "confronto" | "ombra" | "giornata" | "programma" | "promemoria" | "anomalie" | "riepilogo" | "backup" | "partite" | "schedine" | "pubblica" | "importa" | "manuale";
 
 /** I passi di ogni tipo di lavoro, in ordine: la voce porta `catena` negli argomenti (se manca, "status"). Un solo I/O per passo (10 ms di CPU). */
 const CATENE: Record<Catena, readonly NomePasso[]> = {
@@ -33,6 +33,8 @@ const CATENE: Record<Catena, readonly NomePasso[]> = {
   // (importa-scrivi): il DO esegue un passo alla volta, quindi il ricontrollo «gia' nel foglio?» e l'append sono il lock di salvataggio (R19).
   // Tutto sulla COPIA (Giocate e Stato): un solo token, quello di scrittura, che legge anche.
   importa: ["token-scrittura", "importa-scelta", "importa-stato", "importa-sito", "importa-scrivi", "importa-confronta", "importa-chiudi", "importa-invio"],
+  // Risultato inserito a mano: lo memorizza in Stato (COPIA), poi rifa il calcolo e la scrittura in ombra col risultato in piu' (manualiExtra).
+  manuale: ["token-scrittura", "manuale-salva", "token", "leggi", "scrivi-ombra", "verifica-ombra"],
 };
 
 export const catenaDi = (argomenti: Record<string, unknown>): Catena =>

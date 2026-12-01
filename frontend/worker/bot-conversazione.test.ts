@@ -1,7 +1,7 @@
 // Prove della macchina a stati delle conversazioni (passo 10): funzione pura, a tabella.
 import { describe, expect, it } from "vitest";
 import {
-  leggiRisultatoManuale, SCADENZA_CONVERSAZIONE_MS, TESTO_ANNULLATO, TESTO_NO_FOTO, TESTO_NO_SALVO,
+  leggiRisultatoManuale, SCADENZA_CONVERSAZIONE_MS, TESTO_ANNULLATO, TESTO_NO_FOTO,
   transizione, ultimoCalcioInizioPassato, type Evento, type NomeStato, type PartitaFD, type StatoConversazione,
 } from "./bot/conversazione";
 
@@ -30,7 +30,8 @@ describe("callback: tabella delle transizioni", () => {
     ["conferma si: si ferma prima di Gemini", st("CONFERMA", { giornata: "9", giocatore: "mario" }), "conferma_si", null, TESTO_NO_FOTO],
     ["conferma no", st("CONFERMA"), "conferma_no", null, TESTO_ANNULLATO],
     ["manuale: partita -> attesa risultato", st("SCELTA_PARTITA_MANUALE", { giornata: "3", partite: [partita] }), "manualep_0", "ATTESA_RISULTATO", "`golInter-golMilan`"],
-    ["conferma manuale si: non salva", st("CONFERMA_RISULTATO", { partita }), "confermamanuale_si", null, TESTO_NO_SALVO],
+    ["conferma manuale si: applica", st("CONFERMA_RISULTATO", { partita, giornata: "3", risultato: { gol_casa: 2, gol_ospite: 1 } }), "confermamanuale_si", null, "Applico il risultato"],
+    ["conferma manuale si senza dati: annulla", st("CONFERMA_RISULTATO", { partita }), "confermamanuale_si", null, TESTO_ANNULLATO],
     ["conferma manuale no", st("CONFERMA_RISULTATO", { partita }), "confermamanuale_no", null, TESTO_ANNULLATO],
   ];
   it.each(casi)("%s", (_n, stato, data, atteso, testo) => {
