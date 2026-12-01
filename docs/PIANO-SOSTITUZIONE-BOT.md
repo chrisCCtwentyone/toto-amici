@@ -70,6 +70,8 @@ Oggi lo snapshot, la «giornata aperta», le password dei giocatori e la pagina 
 
 ## Tappa 5 — Lettura delle schedine dalle foto con Gemini
 
+**STATO (2/12): CODICE FATTO e pubblicato sul Worker di prova** (branch `bot-cf-tappa3`, commit `f3125f2`). Manca solo la prova con foto vere: serve la chiave sul Worker di prova (`npx wrangler secret put GEMINI_API_KEY --config wrangler.bot.jsonc`) e 3-4 foto vecchie. Non portati: `/setkey`, `/diagnostica`, `/archiviastagione`, controllo `lavorazione_altrui`, modello di riserva Cloudflare. Lo script del passaggio chiede anche `GEMINI_API_KEY`.
+
 - **IO**: porto la lettura foto nel bot nuovo riusando `frontend/worker/foto.ts`. Pillow non esiste su Cloudflare: uso la versione piccola della foto che Telegram già manda. Rispetto catena `MODELLI_GEMINI`, schema, controllo «risultato vuoto = fallimento», conferma prima di salvare.
 - **TU**: `npx wrangler secret put GEMINI_API_KEY --config wrangler.bot.jsonc` (la stessa chiave di Render). Poi mandi 3-4 foto di schedine vecchie al bot di prova.
 - **Va bene se**: le foto vecchie danno le stesse righe che oggi sono nel foglio, e una foto illeggibile dà un avviso, non una schedina vuota.
