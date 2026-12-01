@@ -25,7 +25,8 @@ import { contaFallimento, pubblicaCostruisci, pubblicaLeggi, pubblicaPartite, pu
 import { testoEsitoPubblica } from "./pubblicazione";
 import { idCopiaSicuro, scriviEsitoSuCopia } from "./scrittura";
 import { GIOCATORI, giocatoriPresenti, testoStatus, TESTO_FOOTBALL_NON_RAGGIUNGIBILE } from "./status";
-import { inviaMessaggio, inviaMessaggioSenzaFormato, rispondiCallback, TUTTI_GLI_ADMIN } from "./telegram";
+import { comandoDaBottone, comandoDaScelta, domandaPerComando, TASTIERA_FISSA, TESTO_MENU } from "./menu";
+import { inviaConTastieraFissa, inviaMessaggio, inviaMessaggioSenzaFormato, modificaMessaggio, rispondiCallback, TUTTI_GLI_ADMIN } from "./telegram";
 import type { Env } from "./index";
 
 const CHIAVE_VISTI = "update_visti";
@@ -201,7 +202,17 @@ export class BotDO extends DurableObject<Env> {
     const chat = m.chat?.id ?? m.from?.id;
     const utente = m.from?.id;
     if (typeof chat !== "number" || typeof utente !== "number") return;
-    const testo = (m.text ?? "").trim();
+    let testo = (m.text ?? "").trim();
+    // Bottone della tastiera fissa: il suo testo vale il comando. Quelli che vogliono un argomento chiedono con i bottoni.
+    const daBottone = comandoDaBottone(testo);
+    if (daBottone) {
+      const domanda = domandaPerComando(daBottone);
+      if (domanda) {
+        await inviaMessaggioSenzaFormato(token, chat, prefisso() + domanda.testo, fetchDelMomento, domanda.tastiera);
+        return;
+      }
+      testo = daBottone;
+    }
     if (!testo.startsWith("/")) {
       // Testo libero e foto: contano solo dentro una conversazione (il resto la macchina a stati lo ignora, come il bot vero).
       const fileId = m.photo?.at(-1)?.file_id;
@@ -212,8 +223,11 @@ export class BotDO extends DurableObject<Env> {
     const [primo = "", argomento] = testo.split(/\s+/);
     const comando = primo.split("@")[0]!.toLowerCase();
     const giro = idUpdate;
-    if (comando === "/start" || comando === "/cancel") {
+    if (comando === "/menu") await inviaConTastieraFissa(token, chat, prefisso() + TESTO_MENU, TASTIERA_FISSA, fetchDelMomento);
+    else if (comando === "/start" || comando === "/cancel") {
       await this.conversazione(chat, utente, undefined, idUpdate, { tipo: "comando", comando: comando.slice(1), owner: this.eOwner(utente) });
+      // I bottoni fissi arrivano dopo il menu: una volta sulla chat restano finche' non li si toglie.
+      if (comando === "/start") await inviaConTastieraFissa(token, chat, prefisso() + TESTO_MENU, TASTIERA_FISSA, fetchDelMomento);
     } else if (comando === "/status") await this.avviaCatena("token", { chat, giro, catena: "status" });
     else if (comando === "/riepilogo") await this.avviaCatena("token", { chat, giro, catena: "riepilogo", forza: true });
     else if (comando === "/backup") await this.avviaCatena("token", { chat, giro, catena: "backup" });
@@ -321,6 +335,15 @@ export class BotDO extends DurableObject<Env> {
     const chat = c.message?.chat?.id ?? c.from?.id;
     const utente = c.from?.id;
     if (typeof chat !== "number" || typeof utente !== "number") return;
+    // Scelte dei bottoni dei comandi (giornata, giocatore): si rifa' il comando che avresti scritto.
+    const data = c.data ?? "";
+    if (data.startsWith("cmd_")) {
+      const comando = data === "cmd_annulla" ? null : comandoDaScelta(data);
+      const idMsg = c.message?.message_id;
+      if (idMsg !== undefined) await modificaMessaggio(token, chat, idMsg, comando ? `✅ ${comando}` : "❌ Annullato", fetchDelMomento).catch(() => undefined);
+      if (comando) await this.gestisciMessaggio(token, idUpdate, { text: comando, from: c.from, chat: { id: chat } });
+      return;
+    }
     await this.conversazione(chat, utente, c.message?.message_id, idUpdate, { tipo: "callback", data: c.data ?? "" }, nomeAttore({ id: utente, first_name: c.from?.first_name, last_name: c.from?.last_name }));
   }
 

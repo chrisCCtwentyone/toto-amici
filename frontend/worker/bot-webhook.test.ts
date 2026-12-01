@@ -88,7 +88,8 @@ const messaggio = (id: number, testo: string, da = OWNER) =>
   JSON.stringify({ update_id: id, message: { text: testo, from: { id: da }, chat: { id: CHAT } } });
 const callback = (id: number, data: string, da = OWNER) =>
   JSON.stringify({ update_id: id, callback_query: { id: `cb${id}`, data, from: { id: da }, message: { chat: { id: CHAT } } } });
-const telegram = () => chiamate.filter((c) => c.url.includes("api.telegram.org"));
+// La tastiera fissa che parte con /start (vedi "bottoni" in fondo) non conta: qui si guardano le risposte del menu e dei comandi.
+const telegram = () => chiamate.filter((c) => c.url.includes("api.telegram.org") && !(c.corpo as { reply_markup?: { keyboard?: unknown } } | undefined)?.reply_markup?.keyboard);
 
 /** Consegna l'update e aspetta che la catena in serie del DO abbia finito (riceviUpdate torna subito). */
 async function invia(bot: BotDO, corpo: string): Promise<void> {
@@ -658,5 +659,74 @@ describe("difetti della revisione (tappa 3)", () => {
     expect(coda.map((v) => [v.passo, v.argomenti.giornata, v.argomenti.giro, v.argomenti.precedente, v.argomenti.poi])).toEqual([
       ["token", 12, "5-12", undefined, undefined], ["token", 11, "5-11", true, undefined],
     ]);
+  });
+});
+
+describe("bottoni", () => {
+  const testi = () => telegram().filter((c) => c.corpo.text).map((c) => c.corpo.text as string);
+  const tutti = () => chiamate.filter((c) => c.url.endsWith("sendMessage"));
+
+  it("/start manda anche la tastiera fissa: 9 bottoni in 3 righe, sempre visibile", async () => {
+    const { bot } = nuovoBot();
+    await invia(bot, messaggio(1, "/start"));
+    const fissa = tutti().find((c) => (c.corpo as { reply_markup?: { keyboard?: unknown } }).reply_markup?.keyboard)!;
+    const rm = fissa.corpo.reply_markup as { keyboard: { text: string }[][]; resize_keyboard: boolean; is_persistent: boolean };
+    expect(rm.keyboard.map((r) => r.length)).toEqual([3, 3, 3]);
+    expect(rm.resize_keyboard && rm.is_persistent).toBe(true);
+    expect(tutti().indexOf(fissa)).toBe(1); // dopo il menu
+  });
+
+  it("/menu rimanda la tastiera fissa", async () => {
+    const { bot } = nuovoBot();
+    await invia(bot, messaggio(1, "/menu"));
+    expect(tutti()).toHaveLength(1);
+    expect((tutti()[0]!.corpo.reply_markup as { keyboard: unknown[] }).keyboard).toHaveLength(3);
+  });
+
+  it("«📊 Stato» vale /status; «🏠 Menu» vale /start; un testo qualsiasi resta ignorato", async () => {
+    const { bot, st } = nuovoBot();
+    await invia(bot, messaggio(1, "📊 Stato"));
+    expect((st.m.get("coda") as Voce[]).map((v) => [v.passo, v.argomenti.catena])).toEqual([["token", "status"]]);
+    await invia(bot, messaggio(2, "🏠 Menu"));
+    expect(testi()).toContain("👋 *Menu Principale Toto-Amici*\nCosa vuoi fare?");
+    const prima = tutti().length;
+    await invia(bot, messaggio(3, "ciao"));
+    expect(tutti()).toHaveLength(prima);
+  });
+
+  it("«📥 Importa» chiede la giornata con 38 bottoni; la scelta fa /importa G13", async () => {
+    const { bot } = nuovoBot();
+    await invia(bot, messaggio(1, "📥 Importa"));
+    const kb = (tutti()[0]!.corpo.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat();
+    expect(kb.filter((b) => b.callback_data.startsWith("cmd_importa_"))).toHaveLength(38);
+    await invia(bot, callback(2, "cmd_importa_13"));
+    expect(testi().join("\n")).toContain("Copia del foglio non configurata"); // /importa G13 e' partito (qui senza copia)
+  });
+
+  it("«🔑 Password» e «✏️ Correggi» chiedono il giocatore; la scelta parte come il comando scritto", async () => {
+    const { bot } = nuovoBot();
+    await invia(bot, messaggio(1, "🔑 Password"));
+    await invia(bot, messaggio(2, "✏️ Correggi"));
+    const nomi = tutti().map((c) => (c.corpo.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard.flat().map((b) => b.callback_data));
+    expect(nomi[0]).toContain("cmd_pw_silvio");
+    expect(nomi[1]).toContain("cmd_corr_silvio");
+    await invia(bot, callback(3, "cmd_pw_silvio"));
+    expect(testi().join("\n")).toContain("Password di SILVIO");
+    await invia(bot, callback(4, "cmd_corr_silvio"));
+    expect(testi().join("\n")).toContain("Copia del foglio non configurata");
+  });
+
+  it("scelte non valide o «Annulla»: nessun comando", async () => {
+    const { bot, st } = nuovoBot();
+    for (const [i, d] of ["cmd_importa_99", "cmd_pw_pippo", "cmd_annulla", "cmd_boh"].entries()) await invia(bot, callback(i + 1, d));
+    expect(tutti()).toHaveLength(0);
+    expect(st.m.get("coda") ?? []).toEqual([]);
+  });
+
+  it("i bottoni di un non-admin non fanno niente", async () => {
+    const { bot } = nuovoBot();
+    await invia(bot, messaggio(1, "📊 Stato", ALTRO));
+    await invia(bot, callback(2, "cmd_importa_13", ALTRO));
+    expect(chiamate).toHaveLength(0);
   });
 });

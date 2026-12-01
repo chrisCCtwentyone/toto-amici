@@ -62,9 +62,14 @@ export async function rispondiCallback(token: string, idCallback: string, testo:
   await chiama(token, "answerCallbackQuery", { callback_query_id: idCallback, ...(testo ? { text: testo } : {}) }, fetchFn);
 }
 
+/** Testo semplice con la tastiera fissa sotto la chat (resta finche' non la si toglie): un tocco manda il testo del bottone. */
+export async function inviaConTastieraFissa(token: string, chatId: number, testo: string, tasti: { text: string }[][], fetchFn: Fetch): Promise<void> {
+  await perOgniChat(chatId, (chat) => chiama(token, "sendMessage", { chat_id: chat, text: testo, reply_markup: { keyboard: tasti, resize_keyboard: true, is_persistent: true } }, fetchFn));
+}
+
 /** Testo senza parse_mode: per il riepilogo, dove gli asterischi devono restare letterali (come avvisa_admin(..., parse_mode=None)). */
-export async function inviaMessaggioSenzaFormato(token: string, chatId: number, testo: string, fetchFn: Fetch): Promise<void> {
-  await perOgniChat(chatId, (chat) => chiama(token, "sendMessage", { chat_id: chat, text: testo }, fetchFn));
+export async function inviaMessaggioSenzaFormato(token: string, chatId: number, testo: string, fetchFn: Fetch, tastiera?: Tastiera): Promise<void> {
+  await perOgniChat(chatId, (chat) => chiama(token, "sendMessage", { chat_id: chat, text: testo, ...conTastiera(tastiera) }, fetchFn));
 }
 
 async function chiamaDocumento(token: string, chatId: number, nomeFile: string, contenuto: string, didascalia: string, formato: boolean, fetchFn: Fetch): Promise<void> {
