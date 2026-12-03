@@ -108,6 +108,11 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 03/12/2026 — Il bot vero dei giocatori ora gira su Cloudflare (tappa 6 del piano)
+- Passaggio fatto di sera con `scripts/passaggio-bot.sh`: Render sospeso (Suspend, non cancellato), webhook del bot vero sul Worker `toto-amici-bot-cf` in modo vero (Version `b52797da`). Provati: `/start`, `/status`, Aggiorna punteggi (giornata 14, 0 differenze col foglio), link `/admin` funzionante.
+- Il sito ora usa `URL_BOT` = Worker (commit `c2eadb0`). Il ponte admin passa da un service binding `BOT` (`frontend/wrangler.jsonc`): da Worker a Worker l'indirizzo workers.dev dava 404 (commit `facbcc4`).
+- Da fare: prova delle schedine vere domani (una riga sola per partita), impostare `ADMIN_IDS` sul Worker (gli avvisi ora vanno solo all'owner), dopo 7 giorni la tappa 7 (togliere sveglia/auto-ping, `PAUSA_SOSPESA_FINO_AL`, R25/R29, cancellare Render). Ritorno a Render: `bash scripts/passaggio-bot.sh indietro` + `URL_BOT` su Render + ripubblicare il sito.
+
 ### 29/11/2026 — Ricalcolo dopo il salvataggio, ordine per classifica, «Fissa me», popup novità (sito 3.1.0)
 
 - **Causa del «0 punti» su Schedine Live**: il sito legge gli esiti dallo snapshot, che il bot pubblica dopo un ritardo; una schedina aggiunta a partite gia' giocate restava IN CORSO nello snapshot fino al ricalcolo successivo (il foglio e il messaggio del bot erano gia' giusti). **Corretto**: `ricalcola_dopo_salvataggio(giornata)` in `bot_telegram.py` chiama `esegui_calcolo_risultati` dopo il salvataggio dalla foto (`esegui_salvataggio_ia`) e dopo l'importazione dal sito (`esegui_importazione`), prima di `programma_pubblicazione`. Un errore nel ricalcolo e' solo loggato (R37). Test: `tests/test_ricalcolo_dopo_salvataggio.py`.
