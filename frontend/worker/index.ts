@@ -9,6 +9,8 @@ import {
 interface Env {
   SNAPSHOT: KVNamespace;
   ASSETS: Fetcher;
+  /** Collegamento diretto al Worker del bot (wrangler.jsonc, services). */
+  BOT: Fetcher;
   /** secret: wrangler secret put FOOTBALL_DATA_KEY (mai nel browser, mai nel repo) */
   FOOTBALL_DATA_KEY?: string;
   /** secret: wrangler secret put GEMINI_API_KEY (lettura della bolletta dalla foto). Senza, la funzione e' spenta. */
@@ -307,7 +309,7 @@ export default {
 
     if (url.pathname in PERCORSI_ADMIN) {
       // Pagina admin: solo ponte verso il bot, che controlla il link e applica (worker/admin.ts).
-      return inoltraAlBot(request, url.pathname as PercorsoAdmin);
+      return inoltraAlBot(request, url.pathname as PercorsoAdmin, (i, o) => env.BOT.fetch(i, o));
     }
 
     if (url.pathname === "/api/schedina") {
