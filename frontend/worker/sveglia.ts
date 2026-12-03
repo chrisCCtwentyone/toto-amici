@@ -8,7 +8,9 @@
  * se cambia li', va cambiata anche qui. Fuori pausa ogni chiamata tiene sveglio il bot (Render lo
  * spegne dopo 15 minuti senza traffico in entrata); in pausa non lo si chiama, cosi' dorme.
  */
-export const URL_BOT = "https://toto-amici-bot.onrender.com/";
+// Dal 03/12/2026 il bot vero e' il Worker Cloudflare (non dorme: la sveglia qui sotto non serve piu', la toglie la tappa 7).
+// Per tornare a Render: "https://toto-amici-bot.onrender.com/" e ripubblicare il sito.
+export const URL_BOT = "https://toto-amici-bot-cf.totoamici.workers.dev/";
 const INIZIO_PAUSA_MIN = 2 * 60; // 02:00 ora italiana
 const FINE_PAUSA_MIN = 7 * 60 + 30; // 07:30 ora italiana (esclusa)
 const ATTESA_MAX_MS = 120_000;
