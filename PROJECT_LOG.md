@@ -108,6 +108,12 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 04/12/2026 — Prima giornata vera sul bot Cloudflare (G14): importazione ok, pubblicazione in ritardo
+- Le 15 schedine consegnate dal sito (più Mario, caricato dal bot) sono entrate nel foglio vero dopo la scadenza (20:40), 10 righe a testa, nessun doppione. Promemoria delle 20:15 partito da solo.
+- **Difetto trovato:** dopo l'importazione (e dopo una foto salvata) il bot ricalcolava ma non chiedeva la pubblicazione: lo snapshot aspettava lo slot :07/:22/:37/:52 (come il Python, che invece chiama `programma_pubblicazione`). Risultato: G14 online alle 20:48 invece che alle 20:45, dopo una `/pubblica` a mano.
+- **Correzione** (branch `bot-cf-tappa3`, commit `1841618`): `accodaRicalcoloEPubblicazione` in `passi-lavori.ts`, usata da `passi-importazione.ts` e `passi-foto.ts`. Test e typecheck verdi (928). **Da pubblicare** con il file `wrangler.bot.vero.jsonc` (mai quello di prova: ha lo stesso nome Worker e toglierebbe il modo vero).
+- Pulizia della tappa 7 (sveglia del sito, `PAUSA_SOSPESA_FINO_AL`, ritorno a Render, cancellazione di Render) invariata: non prima dell'11/12.
+
 ### 03/12/2026 — Il bot vero dei giocatori ora gira su Cloudflare (tappa 6 del piano)
 - Passaggio fatto di sera con `scripts/passaggio-bot.sh`: Render sospeso (Suspend, non cancellato), webhook del bot vero sul Worker `toto-amici-bot-cf` in modo vero (Version `b52797da`). Provati: `/start`, `/status`, Aggiorna punteggi (giornata 14, 0 differenze col foglio), link `/admin` funzionante.
 - Il sito ora usa `URL_BOT` = Worker (commit `c2eadb0`). Il ponte admin passa da un service binding `BOT` (`frontend/wrangler.jsonc`): da Worker a Worker l'indirizzo workers.dev dava 404 (commit `facbcc4`).

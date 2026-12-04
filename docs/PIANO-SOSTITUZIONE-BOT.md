@@ -80,7 +80,7 @@ Oggi lo snapshot, la «giornata aperta», le password dei giocatori e la pagina 
 
 ## Tappa 6 — Il passaggio vero (una sera senza partite, metà settimana)
 
-**STATO (3/12): FATTA.** Passaggio eseguito la sera del 03/12 (Version `b52797da`), Render sospeso, sito ripubblicato con `URL_BOT` sul Worker e service binding `BOT`. Restano le schedine vere (4/12) e `ADMIN_IDS`.
+**STATO (3/12): FATTA.** Passaggio eseguito la sera del 03/12 (Version `b52797da`), Render sospeso, sito ripubblicato con `URL_BOT` sul Worker e service binding `BOT`. Schedine vere (4/12): importazione ok; trovato e corretto il ritardo di pubblicazione dopo l'importazione (commit `1841618`, da pubblicare con la config vera). Resta `ADMIN_IDS`.
 
 Prima: tappe 2-5 tutte verdi e **nessuna partita** nelle 12 ore successive. In ordine, senza saltare passi:
 
