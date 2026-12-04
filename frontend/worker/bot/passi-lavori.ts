@@ -33,6 +33,25 @@ export interface Contesto {
 }
 type Argomenti = Record<string, unknown>;
 
+/**
+ * Dopo una schedina scritta (importazione o foto): ricalcolo dei punteggi e pubblicazione SUBITO, come ricalcola_dopo_salvataggio e
+ * programma_pubblicazione del bot Python. Senza questa, lo snapshot aspettava il prossimo slot dei 15 minuti (G14: online alle 20:48
+ * invece che alle 20:45). R37: mai far fallire la scrittura per questo; senza KV_BOT niente da pubblicare.
+ */
+export async function accodaRicalcoloEPubblicazione(c: Contesto, chat: unknown, giro: unknown, giornata: number): Promise<void> {
+  try {
+    await c.accoda("token", { chat, giro: `${giro}-ricalcolo`, catena: "ombra", giornata, automatico: true });
+  } catch {
+    console.error("accodaRicalcoloEPubblicazione: ricalcolo non accodato");
+  }
+  if (!c.env.KV_BOT) return;
+  try {
+    await c.accoda("token", { chat, giro: `${giro}-pubblica`, catena: "pubblica", automatico: true });
+  } catch {
+    console.error("accodaRicalcoloEPubblicazione: pubblicazione non accodata");
+  }
+}
+
 const fetchDelMomento: typeof fetch = (input, init) => fetch(input, init);
 
 function tokenTelegram(c: Contesto): string {

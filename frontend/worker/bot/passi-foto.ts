@@ -12,7 +12,7 @@ import { partiteStagione } from "./football";
 import { leggiGiocateAB, leggiGiocateAH } from "./google";
 import { righeDaConsegna, righeSchedinaEsistente } from "./importazione";
 import { prefisso, tokenTelegramDi } from "./modo";
-import { chiaveConversazione, type Contesto } from "./passi-lavori";
+import { accodaRicalcoloEPubblicazione, chiaveConversazione, type Contesto } from "./passi-lavori";
 import { appendGiocateSuCopia, idCopiaSicuro } from "./scrittura";
 import { inviaMessaggioSenzaFormato, modificaMessaggioSenzaFormato, scaricaFile, type Tastiera } from "./telegram";
 
@@ -241,14 +241,7 @@ export async function fotoFine(c: Contesto, a: Argomenti): Promise<void> {
   const esito = await c.storage.get<EsitoSalvataggio>(`dati:${a.giro}`);
   if (!esito) throw new Error("esito del salvataggio assente");
   await c.storage.delete(`dati:${a.giro}`);
-  if (esito.tipo === "ok") {
-    // Come programma_pubblicazione/ricalcola_dopo_salvataggio: una schedina su partite gia' giocate resterebbe a 0 punti. Mai far fallire il salvataggio (R37).
-    try {
-      await c.accoda("token", { chat: a.chat, giro: `${a.giro}-ricalcolo`, catena: "ombra", giornata: Number(a.giornata), automatico: true });
-    } catch {
-      console.error("fotoFine: ricalcolo dopo il salvataggio non accodato");
-    }
-  }
+  if (esito.tipo === "ok") await accodaRicalcoloEPubblicazione(c, a.chat, a.giro, Number(a.giornata));
   await mostra(c, a, esito.tipo === "ok" ? TESTO_SALVATA
     : esito.tipo === "presente" ? testoDoppione(String(a.giocatore), Number(a.giornata), esito.righe, "salva")
     : `❌ Errore durante la scrittura: ${esito.messaggio}`);

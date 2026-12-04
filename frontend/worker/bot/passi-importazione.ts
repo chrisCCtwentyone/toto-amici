@@ -15,7 +15,7 @@ import {
   CHIAVE_STATO_SCHEDINE_SITO, CHIAVE_STATO_TENTATIVI, MAX_TENTATIVI_IMPORTAZIONE, differenzeSitoFoglio, giornateDaFare, righeDaConsegna,
   righeSchedinaEsistente, statoConChiave, tentativiImportazione, testoImportazione, valoreStato, type EsitoImportazione,
 } from "./importazione";
-import type { Contesto } from "./passi-lavori";
+import { accodaRicalcoloEPubblicazione, type Contesto } from "./passi-lavori";
 import { prefisso, tokenTelegramDi } from "./modo";
 import { leggiConsegneComplete } from "./schedine";
 import { idCopiaSicuro, appendGiocateSuCopia, scriviStatoSuCopia } from "./scrittura";
@@ -203,13 +203,7 @@ export async function importaInvio(c: Contesto, a: Argomenti): Promise<void> {
   await c.storage.delete(`dati:${a.giro}`);
   // Come ricalcola_dopo_salvataggio: una schedina nuova su partite gia' giocate resterebbe a 0 punti fino al calcolo successivo.
   // Mai far fallire l'importazione per questo (R37). Giro automatico: tace se non cambia niente.
-  if (d.esito?.importate.length) {
-    try {
-      await c.accoda("token", { chat: a.chat, giro: `${a.giro}-ricalcolo`, catena: "ombra", giornata: d.giornata, automatico: true });
-    } catch {
-      console.error("importaInvio: ricalcolo dopo l'importazione non accodato");
-    }
-  }
+  if (d.esito?.importate.length) await accodaRicalcoloEPubblicazione(c, a.chat, a.giro, d.giornata);
   const testo = d.messaggio ?? (d.esito ? testoImportazione(d.giornata, d.esito) : null);
   if (!testo) return;
   // Come il Python: il giro automatico tace se il testo e' uguale all'ultimo (altrimenti 144 messaggi al giorno), /importa risponde sempre.

@@ -272,6 +272,15 @@ describe("importaInvio: ricalcolo dopo l'importazione", () => {
     expect(accodati).toEqual([["token", { chat: 5, giro: "g1-ricalcolo", catena: "ombra", giornata: 12, automatico: true }]]);
     vi.unstubAllGlobals();
   });
+  it("con KV_BOT accoda anche la pubblicazione subito, dopo il ricalcolo", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true, result: {} })));
+    const { c, accodati } = prepara(["MARIO"]);
+    (c.env as { KV_BOT?: unknown }).KV_BOT = {};
+    await importaInvio(c, { giro, chat: 5 });
+    expect(accodati.map(([, a]) => a.catena)).toEqual(["ombra", "pubblica"]);
+    expect(accodati[1]![1]).toEqual({ chat: 5, giro: "g1-pubblica", catena: "pubblica", automatico: true });
+    vi.unstubAllGlobals();
+  });
   it("senza schedine nuove non ricalcola", async () => {
     vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true, result: {} })));
     const { c, accodati } = prepara([]);

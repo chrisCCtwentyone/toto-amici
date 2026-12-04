@@ -85,7 +85,7 @@ describe("codice del bot", () => {
       // Ogni uso di env.KV_BOT (a parte la dichiarazione del tipo in index.ts) deve passare dalla guardia.
       for (const m of t.matchAll(/\.KV_BOT\b/g)) {
         const riga = t.slice(Math.max(0, m.index! - 40), m.index! + 20);
-        const soloControllo = /if \(!?this\.env\.KV_BOT\)/.test(riga); // «c'e' il binding?», senza leggere o scrivere
+        const soloControllo = /if \(!?(this|c)\.env\.KV_BOT\)/.test(riga); // «c'e' il binding?», senza leggere o scrivere
         if (!soloControllo) expect(riga, `${f}: ${riga}`).toMatch(/kvDiProvaSicuro\(/);
       }
     }
