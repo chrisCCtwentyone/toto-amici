@@ -4,9 +4,9 @@ Punto d'ingresso rapido per Claude Code su questo repo. Per l'architettura compl
 
 ## ⏰ PROMEMORIA PER L'UTENTE — dillo SUBITO, nel primo messaggio della sessione
 L'utente l'ha chiesto il 06/11/2026: appena apre Claude Code dal PC, prima di qualunque altra cosa, ricordagli questi punti. Togli questa sezione (o le singole voci) solo quando l'utente conferma che sono fatti.
-1. **Pubblicare la pagina admin del sito**: il codice è su GitLab (commit `56000e2`) e il lato bot è già online, ma il sito no (dalla sessione cloud mancava il permesso Cloudflare). Dal PC: `git pull`, poi `bash scripts/pubblica.sh` (serve `wrangler login`). Poi provarla: `/admin` al bot e aprire il link.
-2. **Revocare il token GitLab** `claude-toto-amici`, incollato in chat il 06/11: https://gitlab.com/-/user_settings/personal_access_tokens
-3. (Facoltativo) **Riallineare GitHub** a GitLab, che è avanti di diversi giorni: `git push <remote-github> main:rilascio-3.0`.
+1. **Provare la pagina admin del sito** (pubblicata il 05/12): `/admin` al bot e aprire il link.
+2. **Revocare il token GitLab** `claude-toto-amici`, incollato in chat il 06/11: https://gitlab.com/-/user_settings/personal_access_tokens (non lo può fare Claude: GitLab chiede login e verifica anti-bot).
+3. **Dall'11/12, se il bot Cloudflare ha girato regolare 7 giorni: pulizia finale (tappa 7)** — sveglia, auto-ping, `PAUSA_SOSPESA_FINO_AL`, regole R25/R29, percorso di ritorno a Render, poi eliminare Render.
 
 ## Cos'è il progetto
 Torneo di pronostici Serie A tra amici. Due componenti in produzione:
