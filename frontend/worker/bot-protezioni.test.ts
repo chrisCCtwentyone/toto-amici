@@ -142,3 +142,15 @@ describe("rotta /telegram", () => {
     expect(r.status).toBe(404);
   });
 });
+
+describe("scrittura della Classifica (giro automatico)", () => {
+  // Ogni catena "ombra" riscrive la Classifica INTERA, letta all'inizio: due catene insieme si cancellano i punti a vicenda (G14, 05/12).
+  it("il giro giornata avvia una sola catena ombra; la precedente parte dopo (argomento `poi`)", () => {
+    const src = readFileSync(join(CARTELLA_BOT, "do.ts"), "utf8");
+    const giro = src.slice(src.indexOf('case "giornata": {'), src.indexOf('case "token":'));
+    const inModoVero = giro.slice(giro.indexOf("if (eModoVero())"), giro.indexOf("// N e N-1 sono due catene"));
+    expect(inModoVero.match(/catena: "ombra"/g)).toHaveLength(1);
+    expect(inModoVero).toContain("poi: n - 1");
+    expect(src).toMatch(/typeof poi === "number"\) await this\.avviaCatena\("token", .*catena: "ombra"/);
+  });
+});

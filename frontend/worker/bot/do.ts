@@ -474,8 +474,9 @@ export class BotDO extends DurableObject<Env> {
         if (n === null) throw new Error("giornata corrente non disponibile (Football-Data)");
         // Dopo il passaggio il giro SCRIVE sul foglio vero (come esegui_calcolo_risultati) per N e N-1: niente confronto, la verifica rilegge.
         if (eModoVero()) {
-          await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n}`, catena: "ombra", giornata: n, automatico: true });
-          if (n > 1) await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n - 1}`, catena: "ombra", giornata: n - 1, automatico: true, precedente: true });
+          // Le due catene scrivono la Classifica INTERA: se girassero insieme la seconda (letta prima della scrittura della prima) cancellerebbe i punti
+          // appena scritti. Perciò N-1 parte solo dopo la scrittura di N (la avvia `verifica-ombra` di N, argomento `poi`).
+          await this.avviaCatena("token", { chat, giro: `${giro}-ombra-${n}`, catena: "ombra", giornata: n, automatico: true, ...(n > 1 ? { poi: n - 1 } : {}) });
           return;
         }
         // N e N-1 sono due catene indipendenti (come nel bot Python): se N fallisce, N-1 gira lo stesso.
@@ -568,6 +569,9 @@ export class BotDO extends DurableObject<Env> {
         const esito = await this.ctx.storage.get<Omit<EsitoCalcolo, "stili">>(`dati:${giro}:esito`);
         if (!dati || !esito) throw new Error("dati della scrittura in ombra assenti");
         await this.pulisci(voce);
+        // La scrittura di questa giornata e' finita: ora puo' partire la precedente (vedi il caso "giornata").
+        const { poi } = voce.argomenti as { poi?: number };
+        if (typeof poi === "number") await this.avviaCatena("token", { chat, giro: `${giro}-poi`, catena: "ombra", giornata: poi, automatico: true, precedente: true });
         const token = tokenTelegramDi(this.env);
         if (!token) throw new Error("token Telegram mancante");
         // Rilegge la COPIA (non il foglio vero) e confronta quello che c'e' scritto con quello calcolato: prova che la scrittura e' arrivata uguale.
