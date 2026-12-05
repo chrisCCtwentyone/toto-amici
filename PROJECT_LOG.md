@@ -108,6 +108,11 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 05/12/2026 — Bot Cloudflare: due difetti trovati e corretti (Classifica, admin)
+- **Classifica**: il giro automatico ricalcolava G14 e G13 insieme; ognuna riscrive la Classifica INTERA letta all'inizio, quindi la seconda cancellava i punti della prima (10 «differenze» alle 20:36). Ora G13 parte dopo la scrittura di G14 (argomento `poi` in `verifica-ombra`, commit `763880e`, prova in `bot-protezioni.test.ts`). Verificato sul sito dopo la pubblicazione delle 22:20: i 5 giocatori con punti hanno G14 e totali giusti. Resta possibile (raro) il caso di un risultato a mano che si sovrappone a un giro automatico.
+- **Admin**: sul Worker mancava `ADMIN_IDS`, quindi il collega veniva ignorato in silenzio (inserimento a mano compreso). Impostato; l'utente ha confermato che ora funziona.
+- Pubblicazione immediata dopo importazione/foto (commit `1841618`) pubblicata insieme.
+
 ### 04/12/2026 — Prima giornata vera sul bot Cloudflare (G14): importazione ok, pubblicazione in ritardo
 - Le 15 schedine consegnate dal sito (più Mario, caricato dal bot) sono entrate nel foglio vero dopo la scadenza (20:40), 10 righe a testa, nessun doppione. Promemoria delle 20:15 partito da solo.
 - **Difetto trovato:** dopo l'importazione (e dopo una foto salvata) il bot ricalcolava ma non chiedeva la pubblicazione: lo snapshot aspettava lo slot :07/:22/:37/:52 (come il Python, che invece chiama `programma_pubblicazione`). Risultato: G14 online alle 20:48 invece che alle 20:45, dopo una `/pubblica` a mano.
