@@ -53,9 +53,8 @@ TZ_ROMA = pytz.timezone('Europe/Rome')
 
 # Pausa notturna: il piano gratuito di Render da' 750 ore al mese, e un bot
 # tenuto sveglio 24/7 ne consuma 744 in un mese da 31 giorni: zero margine.
-# Di notte nessuno gioca, quindi il bot dorme: la sveglia del Worker (frontend/worker/sveglia.ts) smette di pingare
-# in questa fascia (e lo risveglia alle 07:30), task_autoping fa lo stesso, e
-# Render lo spegne da solo dopo 15 minuti senza richieste in entrata.
+# Di notte nessuno gioca, quindi il bot dorme. Dal 12/12/2026 il bot vero e' su Cloudflare
+# (toto-amici-bot-cf): questo file non gira piu' su Render, la sveglia e l'auto-ping sono stati tolti.
 PAUSA_NOTTURNA_INIZIO = dt_time(2, 0)
 PAUSA_NOTTURNA_FINE = dt_time(7, 30)
 
@@ -3236,41 +3235,6 @@ async def riepilogo_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await task_riepilogo_whatsapp(context, notifica_se_non_pronto=True,
                                   destinatari=update.effective_user.id, forza=True)
 
-async def task_autoping(context: ContextTypes.DEFAULT_TYPE):
-    """Il bot chiama il proprio indirizzo pubblico per generare traffico in entrata.
-
-    Perche' serve: Render spegne un servizio gratuito dopo 15 minuti senza
-    richieste HTTP in ENTRATA, e finora l'unica cosa che le generava era un
-    servizio esterno (cron-job.org). Il 01/09/2026 quel servizio ha iniziato a
-    fallire ogni esecuzione ("output troppo grande": trovando il servizio gia'
-    giu' riceveva la pagina d'errore di Render, molto piu' grande dei 69 byte
-    che restituiamo noi) e il bot e' rimasto spento finche' non e' stato
-    riavviato a mano.
-
-    Questo job non sostituisce il pinger esterno - se il processo e' morto non
-    puo' certo risvegliarsi da solo - ma toglie il punto singolo di rottura
-    finche' il bot e' vivo: basta che UNA delle due fonti funzioni.
-
-    RENDER_EXTERNAL_URL viene impostata automaticamente da Render.
-
-    Di notte (pausa notturna, 02:00-07:30 ora italiana) NON pinga: il bot deve
-    poter dormire per restare dentro le 750 ore gratuite al mese di Render. Se
-    questo job continuasse a generare traffico in entrata, Render non lo
-    spegnerebbe mai.
-    """
-    url = os.environ.get("RENDER_EXTERNAL_URL")
-    if not url:
-        return  # in locale non serve
-    if in_pausa_notturna(datetime.now(TZ_ROMA)):
-        return
-    try:
-        # richiedi_con_retry riprova da solo: un blip di rete non deve valere
-        # come ping perso, perche' ogni ping perso avvicina lo spegnimento.
-        await asyncio.to_thread(lambda: richiedi_con_retry(url, timeout=20))
-        logging.info("Auto-ping keep-alive eseguito")
-    except Exception as e:
-        logging.warning(f"Auto-ping fallito: {e}")
-
 # ==========================================
 # PUBBLICAZIONE DELLO SNAPSHOT SU CLOUDFLARE KV (Fase 1B del restyling)
 # ==========================================
@@ -4699,11 +4663,6 @@ def main():
     # al minuto, ed era il piu' frequente dei lavori che rileggono tutto Giocate
     # — 12 volte al giorno contro le 2 del calcolo risultati (Sessione 16).
     app.job_queue.run_repeating(task_controlla_anomalie_partite, interval=14400, first=600)
-
-    # Auto-ping ogni 5 minuti. Non e' eccesso di zelo: Render spegne dopo 15 minuti
-    # senza traffico, quindi a 10 minuti di intervallo UN SOLO ping perso creerebbe
-    # un buco di 20 minuti e ucciderebbe il servizio. A 5 ne sopravvive due di fila.
-    app.job_queue.run_repeating(task_autoping, interval=300, first=60)
 
     # Snapshot per il sito nuovo: controllo ogni 15 minuti, ripubblica solo se cambiato.
     # Non gira nella pausa notturna (lo controlla il job stesso). Spento senza variabili Cloudflare.

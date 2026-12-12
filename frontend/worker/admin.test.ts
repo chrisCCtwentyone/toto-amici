@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inoltraAlBot } from "./admin";
-import { URL_BOT } from "./sveglia";
+import { URL_BOT } from "./admin";
 
 const CODICE = "Bearer " + "a".repeat(32);
 const richiesta = (corpo: string, intestazioni: Record<string, string> = { authorization: CODICE }, metodo = "POST") =>

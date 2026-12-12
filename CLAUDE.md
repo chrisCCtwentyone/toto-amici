@@ -6,12 +6,12 @@ Punto d'ingresso rapido per Claude Code su questo repo. Per l'architettura compl
 L'utente l'ha chiesto il 06/11/2026: appena apre Claude Code dal PC, prima di qualunque altra cosa, ricordagli questi punti. Togli questa sezione (o le singole voci) solo quando l'utente conferma che sono fatti.
 1. **Provare la pagina admin del sito** (pubblicata il 05/12): `/admin` al bot e aprire il link.
 2. **Revocare il token GitLab** `claude-toto-amici`, incollato in chat il 06/11: https://gitlab.com/-/user_settings/personal_access_tokens (non lo può fare Claude: GitLab chiede login e verifica anti-bot).
-3. **Dall'11/12, se il bot Cloudflare ha girato regolare 7 giorni: pulizia finale (tappa 7)** — sveglia, auto-ping, `PAUSA_SOSPESA_FINO_AL`, regole R25/R29, percorso di ritorno a Render, poi eliminare Render.
+3. **Cancellare il servizio del bot su Render** (lo fa l'utente dal pannello Render; la pulizia del codice è fatta il 12/12): da lì in poi si torna indietro solo da un backup.
 
 ## Cos'è il progetto
 Torneo di pronostici Serie A tra amici. Due componenti in produzione:
 - **Sito (dal 04/10/2026, Toto-Amici 3.0)**: `frontend/` — React statico su Cloudflare Workers (https://toto-amici.totoamici.workers.dev), legge lo snapshot che il bot pubblica su Cloudflare KV; si pubblica con `npx wrangler deploy` da `frontend/`. Schema in `restyling/snapshot-schema.md`, guida in `frontend/GUIDA-SCHEDE.md`. `app.py` (Streamlit su Render) ora è solo una pagina che rimanda al sito nuovo: le regole qui sotto su Streamlit valgono solo se lo si riattiva.
-- `bot_telegram.py` — Bot Telegram (cuore operativo: lettura IA schedine via Gemini, scrittura su Sheets, calcolo risultati/classifica/cassa)
+- **Bot Telegram (dal 03/12/2026 su Cloudflare)**: Worker `toto-amici-bot-cf`, codice in `frontend/worker/bot/` sul branch `bot-cf-tappa3` (cartella `Toto_Amici_tappa3`). Cuore operativo: lettura IA schedine via Gemini, scrittura su Sheets, calcolo risultati/classifica/cassa. `bot_telegram.py` (Python, Render) è la versione di prima: non gira più, resta come riferimento; le regole qui sotto che lo nominano valgono per il bot nuovo, che lo copia.
 
 Database: Google Sheets (nessun DB tradizionale).
 
@@ -41,11 +41,10 @@ Versione breve. Il testo completo di ogni regola (con storia e misure) è in `do
 - **Gli importi della Cassa sono arrotondati a mano, di proposito**: non riportarli alla metà esatta né segnalarli come errore. (→ R22)
 - **Football-Data può cambiare un risultato FINISHED per ore, anche in modo sbagliato.** Prima di dichiarare un errore di punteggio confronta con una seconda fonte; controllo totale: `scripts/scarica_dati_verifica.py` + `scripts/verifica_punteggi_indipendente.py`. (→ R23)
 - **Il nome partita si abbina SOLO con `statistiche.abbina_partita_con_ordine()` (o `abbina_partita`), mai con `split('-')`**: se non è unica, `ESITO_DA_VERIFICARE`. (→ R24)
-- **Il bot dorme di proposito dalle 02:00 alle 07:30** (`PAUSA_NOTTURNA_*` e `INIZIO/FINE_PAUSA_MIN` in `frontend/worker/sveglia.ts`: cambiali insieme). Niente job né stato in RAM in quella fascia; risveglio solo dal Cron Trigger del Worker, mai cron-job.org. Pausa sospesa fino al 31/12 (a dicembre pochi deploy: margine di 6 ore su 750); bot spento: `curl https://toto-amici-bot.onrender.com/`. (→ R25)
+- **Il bot vero è su Cloudflare** (`toto-amici-bot-cf`, branch `bot-cf-tappa3`, cartella `Toto_Amici_tappa3`): si pubblica solo con `bash scripts/pubblica.sh bot` da lì (mai `wrangler.bot.jsonc`, è la prova); il sito si pubblica da questa cartella. Lavori schedulati fuori dalla fascia 02:00-07:30. Sveglia, auto-ping e ritorno a Render tolti il 12/12. (→ R25)
 - **La configurazione del sito si legge con `segreto()`, mai con `st.secrets[...]` diretto.** (→ R26)
 - **Chiamate a Google Sheets**: passa sempre `num_retries=3` a `.execute()` (non `richiedi_con_retry()`). (→ R27)
 - **Quando correggi un bug, chiediti se esiste una *proprietà* più generale da bloccare** in `tests/test_invarianti.py`. (→ R28)
-- **Il bot su Render si spegne dopo 15 minuti senza traffico HTTP in ENTRATA**: non allungare `task_autoping` (5 min) né il Cron Trigger del Worker (10 min). (→ R29)
 - **Memoria: le foto si aprono con `originale.draft('RGB', DIMENSIONE_MAX_FOTO)` prima di `convert()`**; non ottimizzare le letture di Sheets per la memoria. (→ R30)
 - **Il problema di memoria su Render è RISOLTO.** Se si ripresentasse cerca nei log `memoria X MB -> Y MB dopo il rilascio`; non riesumare le ipotesi già escluse. (→ R31)
 - **Prima di ogni push che tocca il calcolo dei risultati, esegui il dry-run**: `python3 scripts/dry_run_non_regressione.py 1 2 3` (dati VERI, non scrive). (→ R32)

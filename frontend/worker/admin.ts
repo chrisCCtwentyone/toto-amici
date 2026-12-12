@@ -7,12 +7,13 @@
  * con lo stesso codice di /correggi. Il Worker scarta solo cio' che e' chiaramente storto,
  * per non svegliare il bot per niente.
  */
-import { URL_BOT } from "./sveglia";
+// Il bot vero su Cloudflare: lo si raggiunge col collegamento diretto (env.BOT), questo indirizzo da solo il percorso.
+export const URL_BOT = "https://toto-amici-bot-cf.totoamici.workers.dev/";
 
 export const PERCORSI_ADMIN = { "/api/admin/chi-sono": "admin/chi-sono", "/api/admin/correggi": "admin/correggi" } as const;
 export type PercorsoAdmin = keyof typeof PERCORSI_ADMIN;
 const MAX_CORPO_ADMIN = 2_000;
-// Il bot puo' dormire (Render free: ~53 s per partire) e poi lavorare fino a 120 s (ricalcolo).
+// Margine largo: il bot su Cloudflare risponde subito, il lavoro lungo lo fa dopo in una catena di passi.
 const ATTESA_BOT_MS = 190_000;
 const CODICE = /^Bearer [A-Za-z0-9_-]{30,64}$/;
 
@@ -45,6 +46,6 @@ export async function inoltraAlBot(request: Request, percorso: PercorsoAdmin, ch
       return json(502, { errore: `Il bot ha risposto in modo inatteso (HTTP ${r.status}): riprova fra un minuto.` });
     }
   } catch {
-    return json(502, { errore: "Il bot non risponde (forse si sta svegliando): riprova fra un minuto, o usa /correggi." });
+    return json(502, { errore: "Il bot non risponde: riprova fra un minuto, o usa /correggi." });
   }
 }

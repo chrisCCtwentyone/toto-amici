@@ -2,7 +2,7 @@
 Test della PAUSA NOTTURNA (02:00-07:30 ora italiana).
 
 Il piano gratuito di Render da' 750 ore al mese: un bot sveglio 24/7 ne usa 744.
-Il bot dorme di notte (cron-job.org smette di pingare, task_autoping pure), e
+Il bot dorme di notte (nessuno lo tiene sveglio), e
 questo ha tre conseguenze bloccate qui:
 
 1. `in_pausa_notturna` ragiona SEMPRE in ora italiana, con ora legale e solare.
@@ -87,32 +87,6 @@ class TestBucoSpiegatoDaPausa:
     def test_funziona_con_datetime_utc(self):
         # 23:00 UTC del 30/9 = 01:00 italiane; 07:00 UTC = 09:00 italiane.
         assert bt.buco_spiegato_da_pausa(utc(2026, 9, 30, 23, 0), utc(2026, 10, 1, 7, 0))
-
-
-class TestAutopingInPausa:
-
-    def _contesto(self, monkeypatch, adesso):
-        chiamate = []
-        monkeypatch.setenv("RENDER_EXTERNAL_URL", "https://esempio.invalid")
-        monkeypatch.setattr(bt, "richiedi_con_retry", lambda *a, **k: chiamate.append(a))
-
-        class FakeDatetime(datetime):
-            @classmethod
-            def now(cls, tz=None):
-                return adesso.astimezone(tz) if tz else adesso.replace(tzinfo=None)
-
-        monkeypatch.setattr(bt, "datetime", FakeDatetime)
-        return chiamate
-
-    def test_di_notte_non_pinga(self, monkeypatch):
-        chiamate = self._contesto(monkeypatch, roma(2026, 10, 1, 3, 0))
-        asyncio.run(bt.task_autoping(None))
-        assert chiamate == []
-
-    def test_di_giorno_pinga(self, monkeypatch):
-        chiamate = self._contesto(monkeypatch, roma(2026, 10, 1, 12, 0))
-        asyncio.run(bt.task_autoping(None))
-        assert len(chiamate) == 1
 
 
 class TestAllarmeKeepAlive:

@@ -108,6 +108,17 @@ Toto_Amici_Progetto/
 
 ## 🔄 Changelog Sessioni
 
+### 12/12/2026 — Accesso admin di Salvo e pulizia finale (tappa 7)
+- **Admin (Salvo)**: dopo `/admin` il bot vero diceva ancora «vale solo sul KV di prova», quindi sembrava che il link non funzionasse. Testi corretti in `worker/bot/do.ts` (`bot-cf-tappa3`, commit `b1a4fc4`). Sistemati anche 5 vecchi errori del controllo dei tipi (commit `4bacd39`). Bot pubblicato con `bash scripts/pubblica.sh bot` (Version `58a9b630`, 929 test verdi). Ponte del sito provato: risponde 401 a un codice falso. Rapporto di conformità del 12/12: nessun problema critico, alto o medio.
+- **Pulizia tappa 7**:
+  - Sito: tolti `worker/sveglia.ts`, il suo test e il Cron Trigger; `URL_BOT` ora è in `worker/admin.ts`.
+  - Bot Python: tolti `task_autoping` e il suo test.
+  - Tolto `tests/test_pausa_allineata.py`.
+  - Su `bot-cf-tappa3`: tolto `scripts/passaggio-bot.sh` (il ritorno a Render); `pubblica.sh` da lì pubblica solo il bot.
+  - Regole: R25 riscritta, R29 tolta.
+  - Test: 149 sito, 1164 Python verdi.
+  - Resta da fare, a cura dell'utente: cancellare il servizio Render.
+
 ### 05/12/2026 — Bot Cloudflare: due difetti trovati e corretti (Classifica, admin)
 - **Classifica**: il giro automatico ricalcolava G14 e G13 insieme; ognuna riscrive la Classifica INTERA letta all'inizio, quindi la seconda cancellava i punti della prima (10 «differenze» alle 20:36). Ora G13 parte dopo la scrittura di G14 (argomento `poi` in `verifica-ombra`, commit `763880e`, prova in `bot-protezioni.test.ts`). Verificato sul sito dopo la pubblicazione delle 22:20: i 5 giocatori con punti hanno G14 e totali giusti. Resta possibile (raro) il caso di un risultato a mano che si sovrappone a un giro automatico.
 - **Admin**: sul Worker mancava `ADMIN_IDS`, quindi il collega veniva ignorato in silenzio (inserimento a mano compreso). Impostato; l'utente ha confermato che ora funziona.

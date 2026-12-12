@@ -17,9 +17,8 @@
   "kv_namespaces": [
     { "binding": "SNAPSHOT", "id": "8d3b3469dfc04ab8a760adb74cd6173c" }
   ],
-  // Sveglia del bot su Render (worker/sveglia.ts): ogni 10 minuti, orari UTC; la pausa notturna
-  // 02:00-07:30 italiana la decide il codice, non questa riga.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Nessun Cron Trigger: la sveglia del bot su Render e' stata tolta il 12/12/2026 (il bot e' su Cloudflare).
+  "triggers": { "crons": [] },
   // Ponte admin verso il bot su Cloudflare: da Worker a Worker l'indirizzo workers.dev non passa (404), serve il collegamento diretto.
   "services": [{ "binding": "BOT", "service": "toto-amici-bot-cf" }],
   "observability": { "enabled": true }
